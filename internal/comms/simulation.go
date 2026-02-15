@@ -12,7 +12,14 @@ type Simulation struct {
 	agents   []Agent
 	coordMap CoordMap
 	tick     uint64
+	paused   bool
+	initial  initialSnapshot
 	rng      *rand.Rand
+}
+
+type initialSnapshot struct {
+	grid   Grid
+	agents []Agent
 }
 
 func NewSimulation(grid Grid, agents []Agent) *Simulation {
@@ -23,7 +30,11 @@ func NewSimulation(grid Grid, agents []Agent) *Simulation {
 		grid:     gridCopy,
 		agents:   agentsCopy,
 		coordMap: BuildCoordMap(gridCopy, agentsCopy),
-		rng:      rand.New(rand.NewSource(time.Now().UnixNano())),
+		initial: initialSnapshot{
+			grid:   cloneGrid(gridCopy),
+			agents: cloneAgents(agentsCopy),
+		},
+		rng: rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 }
 
@@ -34,10 +45,45 @@ func (s *Simulation) Snapshot() (Grid, []Agent, CoordMap) {
 	return cloneGrid(s.grid), cloneAgents(s.agents), cloneCoordMap(s.coordMap)
 }
 
+func (s *Simulation) IsPaused() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.paused
+}
+
+func (s *Simulation) Pause() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paused = true
+}
+
+func (s *Simulation) Resume() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paused = false
+}
+
+func (s *Simulation) Restart() (uint64, []Agent, CoordMap) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.grid = cloneGrid(s.initial.grid)
+	s.agents = cloneAgents(s.initial.agents)
+	s.coordMap = BuildCoordMap(s.grid, s.agents)
+	s.tick = 0
+	s.paused = false
+
+	return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap)
+}
+
 // Step advances all agents by one simulation tick.
 func (s *Simulation) Step() (uint64, []Agent, CoordMap) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.paused {
+		return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap)
+	}
 
 	for i := range s.agents {
 		s.stepAgent(i)

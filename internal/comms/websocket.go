@@ -66,11 +66,7 @@ func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Si
 					grid, agents, coordMap = sim.Snapshot()
 				}
 
-				currentRate := 1
-				if tickController != nil {
-					currentRate = tickController.CurrentRateHz()
-				}
-				_ = enqueueJSON(client, "simulation.init", map[string]int{"tickRateHz": currentRate})
+				_ = enqueueJSON(client, "simulation.init", buildSimulationState(sim, tickController))
 				_ = enqueueJSON(client, "grid.init", grid)
 				_ = enqueueJSON(client, "agents.init", agents)
 				_ = enqueueJSON(client, "coordmap.init", coordMap)
@@ -97,9 +93,33 @@ func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Si
 					continue
 				}
 
-				_ = hub.BroadcastJSON("simulation.init", map[string]int{
-					"tickRateHz": tickController.CurrentRateHz(),
-				})
+				_ = hub.BroadcastJSON("simulation.init", buildSimulationState(sim, tickController))
+				continue
+			}
+
+			if msgType == "simulation.pause" {
+				if sim != nil {
+					sim.Pause()
+				}
+				_ = hub.BroadcastJSON("simulation.init", buildSimulationState(sim, tickController))
+				continue
+			}
+
+			if msgType == "simulation.resume" {
+				if sim != nil {
+					sim.Resume()
+				}
+				_ = hub.BroadcastJSON("simulation.init", buildSimulationState(sim, tickController))
+				continue
+			}
+
+			if msgType == "simulation.restart" {
+				if sim != nil {
+					_, agents, coordMap := sim.Restart()
+					_ = hub.BroadcastJSON("agents.update", agents)
+					_ = hub.BroadcastJSON("coordmap.update", coordMap)
+				}
+				_ = hub.BroadcastJSON("simulation.init", buildSimulationState(sim, tickController))
 				continue
 			}
 
@@ -110,6 +130,20 @@ func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Si
 			return
 		}
 	}
+}
+
+func buildSimulationState(sim *Simulation, tickController *TickController) map[string]interface{} {
+	state := map[string]interface{}{
+		"tickRateHz": 1,
+		"paused":     false,
+	}
+	if tickController != nil {
+		state["tickRateHz"] = tickController.CurrentRateHz()
+	}
+	if sim != nil {
+		state["paused"] = sim.IsPaused()
+	}
+	return state
 }
 
 func writeLoop(conn net.Conn, bw *bufio.Writer, hub *Hub, client *Client) {
