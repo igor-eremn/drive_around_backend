@@ -2,6 +2,7 @@ package comms
 
 import (
 	"log"
+	"sync"
 	"time"
 )
 
@@ -11,38 +12,91 @@ type TickPayload struct {
 	TickRateHz int    `json:"tickRateHz"`
 }
 
-// StartTicker broadcasts a server tick at a fixed rate.
-// This is the first step for simulation/game-loop style updates.
-func StartTicker(hub *Hub, sim *Simulation, tickRateHz int) {
-	if tickRateHz <= 0 {
-		log.Printf("invalid tick rate %d, falling back to 1 Hz", tickRateHz)
-		tickRateHz = 1
+type TickController struct {
+	mu      sync.RWMutex
+	rateHz  int
+	updates chan int
+}
+
+func NewTickController(initialRateHz int) *TickController {
+	if initialRateHz < 1 {
+		initialRateHz = 1
+	}
+	if initialRateHz > 50 {
+		initialRateHz = 50
+	}
+	return &TickController{
+		rateHz:  initialRateHz,
+		updates: make(chan int, 1),
+	}
+}
+
+func (c *TickController) CurrentRateHz() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.rateHz
+}
+
+func (c *TickController) SetRateHz(rate int) bool {
+	if rate < 1 || rate > 50 {
+		return false
 	}
 
-	interval := time.Second / time.Duration(tickRateHz)
-	ticker := time.NewTicker(interval)
+	c.mu.Lock()
+	c.rateHz = rate
+	c.mu.Unlock()
+
+	select {
+	case c.updates <- rate:
+	default:
+		select {
+		case <-c.updates:
+		default:
+		}
+		c.updates <- rate
+	}
+
+	return true
+}
+
+// StartTicker runs the simulation tick loop and supports live tick-rate updates.
+func StartTicker(hub *Hub, sim *Simulation, controller *TickController) {
+	if controller == nil {
+		controller = NewTickController(1)
+	}
+
+	rateHz := controller.CurrentRateHz()
+	ticker := time.NewTicker(time.Second / time.Duration(rateHz))
 	defer ticker.Stop()
 
-	for t := range ticker.C {
-		var tick uint64
-		var agents []Agent
-		var coordMap CoordMap
-		if sim != nil {
-			tick, agents, coordMap = sim.Step()
-		}
-		if err := hub.BroadcastJSON("server.tick", TickPayload{
-			Tick:       tick,
-			ServerTime: t.UTC().Format(time.RFC3339Nano),
-			TickRateHz: tickRateHz,
-		}); err != nil {
-			log.Printf("failed to broadcast tick: %v", err)
-		}
-		if sim != nil {
-			if err := hub.BroadcastJSON("agents.update", agents); err != nil {
-				log.Printf("failed to broadcast agents.update: %v", err)
+	for {
+		select {
+		case nextRate := <-controller.updates:
+			ticker.Stop()
+			ticker = time.NewTicker(time.Second / time.Duration(nextRate))
+			rateHz = nextRate
+			log.Printf("tick rate updated to %d Hz", rateHz)
+		case t := <-ticker.C:
+			var tick uint64
+			var agents []Agent
+			var coordMap CoordMap
+			if sim != nil {
+				tick, agents, coordMap = sim.Step()
 			}
-			if err := hub.BroadcastJSON("coordmap.update", coordMap); err != nil {
-				log.Printf("failed to broadcast coordmap.update: %v", err)
+			if err := hub.BroadcastJSON("server.tick", TickPayload{
+				Tick:       tick,
+				ServerTime: t.UTC().Format(time.RFC3339Nano),
+				TickRateHz: rateHz,
+			}); err != nil {
+				log.Printf("failed to broadcast tick: %v", err)
+			}
+			if sim != nil {
+				if err := hub.BroadcastJSON("agents.update", agents); err != nil {
+					log.Printf("failed to broadcast agents.update: %v", err)
+				}
+				if err := hub.BroadcastJSON("coordmap.update", coordMap); err != nil {
+					log.Printf("failed to broadcast coordmap.update: %v", err)
+				}
 			}
 		}
 	}

@@ -22,7 +22,7 @@ const (
 )
 
 // ServeWS upgrades an HTTP request to WebSocket and wires it into the Hub.
-func ServeWS(hub *Hub, sim *Simulation, tickRateHz int) http.HandlerFunc {
+func ServeWS(hub *Hub, sim *Simulation, tickController *TickController) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		conn, rw, err := upgradeToWebSocket(w, r)
 		if err != nil {
@@ -34,11 +34,11 @@ func ServeWS(hub *Hub, sim *Simulation, tickRateHz int) http.HandlerFunc {
 		hub.Register(client)
 
 		go writeLoop(conn, rw.Writer, hub, client)
-		readLoop(conn, rw.Reader, hub, client, sim, tickRateHz)
+		readLoop(conn, rw.Reader, hub, client, sim, tickController)
 	}
 }
 
-func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Simulation, tickRateHz int) {
+func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Simulation, tickController *TickController) {
 	defer func() {
 		hub.Unregister(client)
 		_ = conn.Close()
@@ -52,7 +52,7 @@ func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Si
 
 		switch opcode {
 		case wsText:
-			msgType, ok := parseMessageType(payload)
+			msgType, data, ok := parseMessage(payload)
 			if !ok {
 				continue
 			}
@@ -66,12 +66,40 @@ func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Si
 					grid, agents, coordMap = sim.Snapshot()
 				}
 
-				_ = enqueueJSON(client, "simulation.init", map[string]int{
-					"tickRateHz": tickRateHz,
-				})
+				currentRate := 1
+				if tickController != nil {
+					currentRate = tickController.CurrentRateHz()
+				}
+				_ = enqueueJSON(client, "simulation.init", map[string]int{"tickRateHz": currentRate})
 				_ = enqueueJSON(client, "grid.init", grid)
 				_ = enqueueJSON(client, "agents.init", agents)
 				_ = enqueueJSON(client, "coordmap.init", coordMap)
+				continue
+			}
+
+			if msgType == "simulation.set_tick_rate" {
+				if tickController == nil {
+					continue
+				}
+
+				nextRate, ok := parseTickRatePayload(data)
+				if !ok {
+					_ = enqueueJSON(client, "simulation.error", map[string]string{
+						"message": "invalid tick rate payload",
+					})
+					continue
+				}
+
+				if !tickController.SetRateHz(nextRate) {
+					_ = enqueueJSON(client, "simulation.error", map[string]string{
+						"message": "tick rate out of range (1..50)",
+					})
+					continue
+				}
+
+				_ = hub.BroadcastJSON("simulation.init", map[string]int{
+					"tickRateHz": tickController.CurrentRateHz(),
+				})
 				continue
 			}
 
@@ -254,24 +282,40 @@ func headerContainsToken(h http.Header, key string, token string) bool {
 	return false
 }
 
-func parseMessageType(payload []byte) (string, bool) {
+func parseMessage(payload []byte) (string, json.RawMessage, bool) {
 	trimmed := strings.TrimSpace(string(payload))
 	if trimmed == "" {
-		return "", false
+		return "", nil, false
 	}
 
 	// Allow both raw text and JSON envelopes while iterating quickly.
 	if trimmed[0] != '{' {
-		return trimmed, true
+		return trimmed, nil, true
 	}
 
 	var env struct {
-		Type string `json:"type"`
+		Type string          `json:"type"`
+		Data json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(payload, &env); err != nil {
-		return "", false
+		return "", nil, false
 	}
-	return strings.TrimSpace(env.Type), env.Type != ""
+	msgType := strings.TrimSpace(env.Type)
+	return msgType, env.Data, msgType != ""
+}
+
+func parseTickRatePayload(raw json.RawMessage) (int, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+
+	var payload struct {
+		TickRateHz int `json:"tickRateHz"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return 0, false
+	}
+	return payload.TickRateHz, true
 }
 
 func enqueueJSON(client *Client, msgType string, data interface{}) error {
