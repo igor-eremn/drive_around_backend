@@ -3,13 +3,35 @@ package main
 import (
 	"log"
 	"net/http"
+	"os"
+	"strconv"
 
 	"backend/internal/comms"
 )
 
+const defaultTickRateHz = 1 // 1 tick per second
+
+func loadTickRateHz() int {
+	raw := os.Getenv("TICK_RATE_HZ")
+	if raw == "" {
+		return defaultTickRateHz
+	}
+
+	value, err := strconv.Atoi(raw)
+	if err != nil || value <= 0 {
+		log.Printf("invalid TICK_RATE_HZ=%q, using default %d", raw, defaultTickRateHz)
+		return defaultTickRateHz
+	}
+
+	return value
+}
+
 func main() {
 	hub := comms.NewHub()
 	go hub.Run()
+	tickRateHz := loadTickRateHz()
+	go comms.StartTicker(hub, tickRateHz)
+	log.Printf("tick system started at %d Hz", tickRateHz)
 
 	mux := http.NewServeMux()
 

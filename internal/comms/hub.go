@@ -92,19 +92,19 @@ func (h *Hub) BroadcastJSON(msgType string, data interface{}) error {
 
 // TestGrid mirrors frontend/src/store/test_road.ts for local testing.
 func TestGrid() Grid {
-	raw1 := [][]TileType{
-		{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
-		{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
-		{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
-	}
+	// raw1 := [][]TileType{
+	// 	{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
+	// 	{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
+	// 	{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
+	// }
 
 	// raw2 := [][]TileType{
 	// 	{"road", "road", "road", "road", "road", "road", "road", "road", "road", "road", "road"},
@@ -120,7 +120,21 @@ func TestGrid() Grid {
 	// 	{"road", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "road"},
 	// }
 
-	grid := [][]TileType(raw1)
+	raw3 := [][]TileType{
+		{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
+		{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
+		{"empty", "road", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "road", "empty"},
+		{"empty", "road", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "road", "empty"},
+		{"empty", "road", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "road", "empty"},
+		{"empty", "road", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "road", "empty"},
+		{"empty", "road", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "road", "empty"},
+		{"empty", "road", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "road", "empty"},
+		{"empty", "road", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "road", "empty"},
+		{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
+		{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
+	}
+
+	grid := [][]TileType(raw3)
 
 	tiles := make([][]Tile, len(grid))
 	for y := range grid {
