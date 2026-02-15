@@ -1,10 +1,8 @@
 package comms
 
-import (
-	"math/rand"
-	"sync"
-	"time"
-)
+import "sync"
+
+const emptyAgentVal = 0 // change if your coordMap uses -1 for empty
 
 type Simulation struct {
 	mu       sync.RWMutex
@@ -14,7 +12,6 @@ type Simulation struct {
 	tick     uint64
 	paused   bool
 	initial  initialSnapshot
-	rng      *rand.Rand
 }
 
 type initialSnapshot struct {
@@ -34,14 +31,12 @@ func NewSimulation(grid Grid, agents []Agent) *Simulation {
 			grid:   cloneGrid(gridCopy),
 			agents: cloneAgents(agentsCopy),
 		},
-		rng: rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 }
 
 func (s *Simulation) Snapshot() (Grid, []Agent, CoordMap) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-
 	return cloneGrid(s.grid), cloneAgents(s.agents), cloneCoordMap(s.coordMap)
 }
 
@@ -76,7 +71,6 @@ func (s *Simulation) Restart() (uint64, []Agent, CoordMap) {
 	return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap)
 }
 
-// Step advances all agents by one simulation tick.
 func (s *Simulation) Step() (uint64, []Agent, CoordMap) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -85,100 +79,105 @@ func (s *Simulation) Step() (uint64, []Agent, CoordMap) {
 		return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap)
 	}
 
+	s.coordMap = BuildCoordMap(s.grid, s.agents)
+
 	for i := range s.agents {
 		s.stepAgent(i)
 	}
-	s.coordMap = BuildCoordMap(s.grid, s.agents)
-	s.tick++
 
+	s.tick++
 	return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap)
 }
 
 func (s *Simulation) stepAgent(index int) {
-	agent := s.agents[index]
-	forward := agent.Dir
-	left := turnLeft(forward)
-	right := turnRight(forward)
+	a := s.agents[index]
 
-	fx, fy := nextCoord(agent.X, agent.Y, forward)
-	lx, ly := nextCoord(agent.X, agent.Y, left)
-	rx, ry := nextCoord(agent.X, agent.Y, right)
-
-	type candidate struct {
-		x   int
-		y   int
-		dir Direction
-	}
-	options := make([]candidate, 0, 3)
-	if s.canMoveTo(fx, fy) {
-		options = append(options, candidate{x: fx, y: fy, dir: forward})
-	}
-	if s.canMoveTo(lx, ly) {
-		options = append(options, candidate{x: lx, y: ly, dir: left})
-	}
-	if s.canMoveTo(rx, ry) {
-		options = append(options, candidate{x: rx, y: ry, dir: right})
+	if !s.inBounds(a.X, a.Y) {
+		return
 	}
 
-	if len(options) > 0 {
-		choice := options[s.rng.Intn(len(options))]
-		agent.X, agent.Y = choice.x, choice.y
-		agent.Dir = choice.dir
+	tile := s.grid.Tiles[a.Y][a.X]
+	if tile.Type != TileRoad {
+		return
 	}
 
-	s.agents[index] = agent
+	nx, ny, ok := s.nextByTileDirection(a.X, a.Y, tile.Dir)
+	if !ok {
+		return
+	}
+
+	// update occupancy
+	s.coordMap.Agent[a.Y][a.X] = emptyAgentVal
+	s.coordMap.Agent[ny][nx] = index + 1
+
+	a.X, a.Y = nx, ny
+	s.agents[index] = a
 }
 
-func (s *Simulation) canMoveTo(x int, y int) bool {
-	if x < 0 || y < 0 || x >= s.grid.Width || y >= s.grid.Height {
-		return false
-	}
-	return s.coordMap.Road[y][x] == 1
-}
+func (s *Simulation) nextByTileDirection(x, y int, dir RoadDir) (int, int, bool) {
 
-func nextCoord(x int, y int, dir Direction) (int, int) {
+	// helper to test candidate
+	try := func(nx, ny int) (int, int, bool) {
+		if !s.inBounds(nx, ny) {
+			return 0, 0, false
+		}
+		if s.grid.Tiles[ny][nx].Type != TileRoad {
+			return 0, 0, false
+		}
+		if s.coordMap.Agent[ny][nx] != emptyAgentVal {
+			return 0, 0, false
+		}
+		return nx, ny, true
+	}
+
 	switch dir {
-	case DirUp:
-		return x, y - 1
-	case DirRight:
-		return x + 1, y
-	case DirDown:
-		return x, y + 1
-	case DirLeft:
-		return x - 1, y
-	default:
-		return x, y
+
+	case RoadN:
+		return try(x, y-1)
+
+	case RoadS:
+		return try(x, y+1)
+
+	case RoadE:
+		return try(x+1, y)
+
+	case RoadW:
+		return try(x-1, y)
+
+	// diagonals = corner tiles
+	// try one axis then the other
+	// whichever is road wins
+
+	case RoadNE:
+		if nx, ny, ok := try(x+1, y); ok {
+			return nx, ny, true
+		}
+		return try(x, y-1)
+
+	case RoadNW:
+		if nx, ny, ok := try(x-1, y); ok {
+			return nx, ny, true
+		}
+		return try(x, y-1)
+
+	case RoadSE:
+		if nx, ny, ok := try(x+1, y); ok {
+			return nx, ny, true
+		}
+		return try(x, y+1)
+
+	case RoadSW:
+		if nx, ny, ok := try(x-1, y); ok {
+			return nx, ny, true
+		}
+		return try(x, y+1)
 	}
+
+	return 0, 0, false
 }
 
-func turnLeft(dir Direction) Direction {
-	switch dir {
-	case DirUp:
-		return DirLeft
-	case DirRight:
-		return DirUp
-	case DirDown:
-		return DirRight
-	case DirLeft:
-		return DirDown
-	default:
-		return DirUp
-	}
-}
-
-func turnRight(dir Direction) Direction {
-	switch dir {
-	case DirUp:
-		return DirRight
-	case DirRight:
-		return DirDown
-	case DirDown:
-		return DirLeft
-	case DirLeft:
-		return DirUp
-	default:
-		return DirUp
-	}
+func (s *Simulation) inBounds(x, y int) bool {
+	return x >= 0 && y >= 0 && x < s.grid.Width && y < s.grid.Height
 }
 
 func cloneGrid(grid Grid) Grid {

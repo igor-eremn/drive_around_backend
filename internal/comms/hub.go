@@ -13,15 +13,21 @@ const (
 
 type Tile struct {
 	Type TileType `json:"type"`
+	Dir  RoadDir  `json:"dir,omitempty"`
 }
 
-type Direction string
+type RoadDir string
 
 const (
-	DirUp    Direction = "up"
-	DirRight Direction = "right"
-	DirDown  Direction = "down"
-	DirLeft  Direction = "left"
+	RoadNone RoadDir = ""
+	RoadN    RoadDir = "N"
+	RoadS    RoadDir = "S"
+	RoadE    RoadDir = "E"
+	RoadW    RoadDir = "W"
+	RoadNE   RoadDir = "NE"
+	RoadNW   RoadDir = "NW"
+	RoadSE   RoadDir = "SE"
+	RoadSW   RoadDir = "SW"
 )
 
 type Grid struct {
@@ -31,10 +37,12 @@ type Grid struct {
 }
 
 type Agent struct {
-	ID  string    `json:"id"`
-	X   int       `json:"x"`
-	Y   int       `json:"y"`
-	Dir Direction `json:"dir"`
+	ID string `json:"id"`
+	X  int    `json:"x"`
+	Y  int    `json:"y"`
+
+	PrevX int `json:"-"`
+	PrevY int `json:"-"`
 }
 
 type Envelope struct {
@@ -108,19 +116,19 @@ func (h *Hub) BroadcastJSON(msgType string, data interface{}) error {
 
 // TestGrid mirrors frontend/src/store/test_road.ts for local testing.
 func TestGrid() Grid {
-	raw1 := [][]TileType{
-		{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
-		{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
-		{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
-		{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
-	}
+	// raw1 := [][]TileType{
+	// 	{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
+	// 	{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "empty", "empty", "empty", "road", "empty", "empty", "empty", "road", "empty"},
+	// 	{"empty", "road", "road", "road", "road", "road", "road", "road", "road", "road", "empty"},
+	// 	{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
+	// }
 
 	// raw2 := [][]TileType{
 	// 	{"road", "road", "road", "road", "road", "road", "road", "road", "road", "road", "road"},
@@ -150,27 +158,122 @@ func TestGrid() Grid {
 	// 	{"empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty", "empty"},
 	// }
 
-	grid := [][]TileType(raw1)
+	// Code map:
+	// 0 = empty, 1 = N, 2 = NE, 3 = E, 4 = SE, 5 = S, 6 = SW, 7 = W, 8 = NW
+	// 20x20 grid:
+	// - outer lane clockwise
+	// - inner lane counter-clockwise
+	// - one-tile empty border
 
-	tiles := make([][]Tile, len(grid))
-	for y := range grid {
-		tiles[y] = make([]Tile, len(grid[y]))
-		for x := range grid[y] {
-			tiles[y][x] = Tile{Type: grid[y][x]}
+	width := 20
+	height := 20
+
+	grid20x20 := make([][]int, height)
+	for y := 0; y < height; y++ {
+		grid20x20[y] = make([]int, width)
+	}
+
+	// Code map:
+	// 0 = empty, 1 = N, 2 = NE, 3 = E, 4 = SE, 5 = S, 6 = SW, 7 = W, 8 = NW
+
+	// === Outer lane (clockwise), rectangle on [1..18] ===
+	// Top edge: (1,2..17) = E, corners at (1,1)=NE and (1,18)=SE
+	grid20x20[1][1] = 6 // SW (W -> S)
+	for x := 2; x <= 17; x++ {
+		grid20x20[1][x] = 7 // W
+	}
+	grid20x20[1][18] = 8 // NW (N -> W)
+
+	// y=2 eastbound, corners at (2,2)=NE and (2,17)=SE
+	grid20x20[2][2] = 2 // NE (N -> E)
+	for x := 3; x <= 16; x++ {
+		grid20x20[2][x] = 3 // E
+	}
+	grid20x20[2][17] = 4 // SE (E -> S)
+
+	// --- Right edge ---
+	// x=18 northbound (outer), from y=2..17
+	for y := 2; y <= 17; y++ {
+		grid20x20[y][18] = 1 // N
+	}
+	// x=17 southbound (inner), from y=3..16 (corners handled separately)
+	for y := 3; y <= 16; y++ {
+		grid20x20[y][17] = 5 // S
+	}
+
+	// --- Bottom edge ---
+	// y=18 eastbound, corners at (18,1)=SE and (18,18)=NE
+	grid20x20[18][1] = 4 // SE (S -> E)
+	for x := 2; x <= 17; x++ {
+		grid20x20[18][x] = 3 // E
+	}
+	grid20x20[18][18] = 2 // NE (E -> N)
+
+	// y=17 westbound, corners at (17,2)=NW and (17,17)=SW
+	grid20x20[17][2] = 8 // NW (W -> N)
+	for x := 3; x <= 16; x++ {
+		grid20x20[17][x] = 7 // W
+	}
+	grid20x20[17][17] = 6 // SW (S -> W)
+
+	// --- Left edge ---
+	// x=1 southbound (outer), from y=2..17
+	for y := 2; y <= 17; y++ {
+		grid20x20[y][1] = 5 // S
+	}
+	// x=2 northbound (inner), from y=3..16 (corners handled separately)
+	for y := 3; y <= 16; y++ {
+		grid20x20[y][2] = 1 // N
+	}
+
+	// Convert codes -> Tiles
+	tiles := make([][]Tile, height)
+	for y := 0; y < height; y++ {
+		tiles[y] = make([]Tile, width)
+		for x := 0; x < width; x++ {
+			tiles[y][x] = tileFromCode(grid20x20[y][x])
 		}
 	}
 
-	return Grid{
-		Width:  len(grid[0]),
-		Height: len(grid),
-		Tiles:  tiles,
+	return Grid{Width: width, Height: height, Tiles: tiles}
+}
+
+func tileFromCode(code int) Tile {
+	switch code {
+	case 0:
+		return Tile{Type: TileEmpty}
+	case 1:
+		return Tile{Type: TileRoad, Dir: RoadN}
+	case 2:
+		return Tile{Type: TileRoad, Dir: RoadNE}
+	case 3:
+		return Tile{Type: TileRoad, Dir: RoadE}
+	case 4:
+		return Tile{Type: TileRoad, Dir: RoadSE}
+	case 5:
+		return Tile{Type: TileRoad, Dir: RoadS}
+	case 6:
+		return Tile{Type: TileRoad, Dir: RoadSW}
+	case 7:
+		return Tile{Type: TileRoad, Dir: RoadW}
+	case 8:
+		return Tile{Type: TileRoad, Dir: RoadNW}
+	default:
+		return Tile{Type: TileEmpty}
 	}
+}
+
+func roadDirPtr(dir RoadDir) *RoadDir {
+	d := dir
+	return &d
 }
 
 // InitialAgents keeps the current backend-owned agent list.
 // For now we run a single agent at coordinate (1,1).
 func InitialAgents() []Agent {
 	return []Agent{
-		{ID: "agent-1", X: 1, Y: 1, Dir: DirRight},
+		{ID: "agent-1", X: 3, Y: 1},
+		{ID: "agent-2", X: 5, Y: 1},
+		{ID: "agent-3", X: 7, Y: 1},
 	}
 }
