@@ -59,7 +59,13 @@ func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client) {
 
 			// Frontend asks for initial map after socket is open.
 			if msgType == "grid.request" {
-				_ = enqueueJSON(client, "grid.init", TestGrid())
+				grid := TestGrid()
+				agents := InitialAgents()
+				coordMap := BuildCoordMap(grid, agents)
+
+				_ = enqueueJSON(client, "grid.init", grid)
+				_ = enqueueJSON(client, "agents.init", agents)
+				_ = enqueueJSON(client, "coordmap.init", coordMap)
 				continue
 			}
 

@@ -21,6 +21,12 @@ type Grid struct {
 	Tiles  [][]Tile `json:"tiles"`
 }
 
+type Agent struct {
+	ID string `json:"id"`
+	X  int    `json:"x"`
+	Y  int    `json:"y"`
+}
+
 type Envelope struct {
 	Type string      `json:"type"`
 	Data interface{} `json:"data"`
@@ -148,5 +154,13 @@ func TestGrid() Grid {
 		Width:  len(grid[0]),
 		Height: len(grid),
 		Tiles:  tiles,
+	}
+}
+
+// InitialAgents keeps the current backend-owned agent list.
+// For now we run a single agent at coordinate (1,1).
+func InitialAgents() []Agent {
+	return []Agent{
+		{ID: "agent-1", X: 1, Y: 1},
 	}
 }
