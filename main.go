@@ -29,8 +29,9 @@ func loadTickRateHz() int {
 func main() {
 	hub := comms.NewHub()
 	go hub.Run()
+	sim := comms.NewSimulation(comms.TestGrid(), comms.InitialAgents())
 	tickRateHz := loadTickRateHz()
-	go comms.StartTicker(hub, tickRateHz)
+	go comms.StartTicker(hub, sim, tickRateHz)
 	log.Printf("tick system started at %d Hz", tickRateHz)
 
 	mux := http.NewServeMux()
@@ -40,7 +41,7 @@ func main() {
 	})
 
 	// WebSocket endpoint for frontend comms context.
-	mux.HandleFunc("/ws", comms.ServeWS(hub))
+	mux.HandleFunc("/ws", comms.ServeWS(hub, sim))
 
 	log.Println("listening on :8080")
 	log.Fatal(http.ListenAndServe(":8080", mux))
