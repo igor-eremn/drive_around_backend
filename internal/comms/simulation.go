@@ -58,30 +58,26 @@ func (s *Simulation) stepAgent(index int) {
 	lx, ly := nextCoord(agent.X, agent.Y, left)
 	rx, ry := nextCoord(agent.X, agent.Y, right)
 
-	forwardOK := s.canMoveTo(fx, fy)
-	leftOK := s.canMoveTo(lx, ly)
-	rightOK := s.canMoveTo(rx, ry)
+	type candidate struct {
+		x   int
+		y   int
+		dir Direction
+	}
+	options := make([]candidate, 0, 3)
+	if s.canMoveTo(fx, fy) {
+		options = append(options, candidate{x: fx, y: fy, dir: forward})
+	}
+	if s.canMoveTo(lx, ly) {
+		options = append(options, candidate{x: lx, y: ly, dir: left})
+	}
+	if s.canMoveTo(rx, ry) {
+		options = append(options, candidate{x: rx, y: ry, dir: right})
+	}
 
-	switch {
-	case forwardOK:
-		agent.X, agent.Y = fx, fy
-		agent.Dir = forward
-	case leftOK && rightOK:
-		if s.rng.Intn(2) == 0 {
-			agent.X, agent.Y = lx, ly
-			agent.Dir = left
-		} else {
-			agent.X, agent.Y = rx, ry
-			agent.Dir = right
-		}
-	case leftOK:
-		agent.X, agent.Y = lx, ly
-		agent.Dir = left
-	case rightOK:
-		agent.X, agent.Y = rx, ry
-		agent.Dir = right
-	default:
-		// No forward/left/right road available: stay in place.
+	if len(options) > 0 {
+		choice := options[s.rng.Intn(len(options))]
+		agent.X, agent.Y = choice.x, choice.y
+		agent.Dir = choice.dir
 	}
 
 	s.agents[index] = agent

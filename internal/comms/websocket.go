@@ -22,7 +22,7 @@ const (
 )
 
 // ServeWS upgrades an HTTP request to WebSocket and wires it into the Hub.
-func ServeWS(hub *Hub, sim *Simulation) http.HandlerFunc {
+func ServeWS(hub *Hub, sim *Simulation, tickRateHz int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		conn, rw, err := upgradeToWebSocket(w, r)
 		if err != nil {
@@ -34,11 +34,11 @@ func ServeWS(hub *Hub, sim *Simulation) http.HandlerFunc {
 		hub.Register(client)
 
 		go writeLoop(conn, rw.Writer, hub, client)
-		readLoop(conn, rw.Reader, hub, client, sim)
+		readLoop(conn, rw.Reader, hub, client, sim, tickRateHz)
 	}
 }
 
-func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Simulation) {
+func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Simulation, tickRateHz int) {
 	defer func() {
 		hub.Unregister(client)
 		_ = conn.Close()
@@ -66,6 +66,9 @@ func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Si
 					grid, agents, coordMap = sim.Snapshot()
 				}
 
+				_ = enqueueJSON(client, "simulation.init", map[string]int{
+					"tickRateHz": tickRateHz,
+				})
 				_ = enqueueJSON(client, "grid.init", grid)
 				_ = enqueueJSON(client, "agents.init", agents)
 				_ = enqueueJSON(client, "coordmap.init", coordMap)

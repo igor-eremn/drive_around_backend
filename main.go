@@ -9,7 +9,7 @@ import (
 	"backend/internal/comms"
 )
 
-const defaultTickRateHz = 1 // 1 tick per second
+const defaultTickRateHz = 2 // 1 tick per second
 
 func loadTickRateHz() int {
 	raw := os.Getenv("TICK_RATE_HZ")
@@ -41,7 +41,7 @@ func main() {
 	})
 
 	// WebSocket endpoint for frontend comms context.
-	mux.HandleFunc("/ws", comms.ServeWS(hub, sim))
+	mux.HandleFunc("/ws", comms.ServeWS(hub, sim, tickRateHz))
 
 	log.Println("listening on :8080")
 	log.Fatal(http.ListenAndServe(":8080", mux))
