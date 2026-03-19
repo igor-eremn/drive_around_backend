@@ -155,16 +155,18 @@ func (s *Simulation) nextByTileDirection(x, y int, dir RoadDir) (int, int, bool)
 		return try(x, y-1)
 
 	case RoadNW:
-		if nx, ny, ok := try(x-1, y); ok {
+		// y-1 must come first: x-1 would cross into the adjacent outer lane
+		if nx, ny, ok := try(x, y-1); ok {
 			return nx, ny, true
 		}
-		return try(x, y-1)
+		return try(x-1, y)
 
 	case RoadSE:
-		if nx, ny, ok := try(x+1, y); ok {
+		// y+1 must come first: x+1 would cross into the adjacent outer lane
+		if nx, ny, ok := try(x, y+1); ok {
 			return nx, ny, true
 		}
-		return try(x, y+1)
+		return try(x+1, y)
 
 	case RoadSW:
 		if nx, ny, ok := try(x-1, y); ok {

@@ -272,8 +272,13 @@ func roadDirPtr(dir RoadDir) *RoadDir {
 // For now we run a single agent at coordinate (1,1).
 func InitialAgents() []Agent {
 	return []Agent{
-		{ID: "agent-1", X: 3, Y: 1},
-		{ID: "agent-2", X: 5, Y: 1},
-		{ID: "agent-3", X: 7, Y: 1},
+		// Outer lane (counter-clockwise): top row, going West
+		{ID: "agent-1", X: 7, Y: 1},
+		{ID: "agent-2", X: 11, Y: 1},
+		{ID: "agent-3", X: 15, Y: 1},
+		// Inner lane (clockwise): top row, going East
+		{ID: "agent-4", X: 5, Y: 2},
+		{ID: "agent-5", X: 9, Y: 2},
+		{ID: "agent-6", X: 13, Y: 2},
 	}
 }
