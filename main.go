@@ -29,7 +29,8 @@ func loadTickRateHz() int {
 func main() {
 	hub := comms.NewHub()
 	go hub.Run()
-	sim := comms.NewSimulation(comms.TestGrid(), comms.InitialAgents())
+	grid, intersections, agents := comms.CityMap()
+	sim := comms.NewSimulation(grid, agents, intersections)
 	tickRateHz := loadTickRateHz()
 	tickController := comms.NewTickController(tickRateHz)
 	go comms.StartTicker(hub, sim, tickController)

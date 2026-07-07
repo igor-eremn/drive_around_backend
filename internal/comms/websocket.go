@@ -70,6 +70,9 @@ func readLoop(conn net.Conn, br *bufio.Reader, hub *Hub, client *Client, sim *Si
 				_ = enqueueJSON(client, "grid.init", grid)
 				_ = enqueueJSON(client, "agents.init", agents)
 				_ = enqueueJSON(client, "coordmap.init", coordMap)
+				if sim != nil {
+					_ = enqueueJSON(client, "lights.init", sim.LightsSnapshot())
+				}
 				continue
 			}
 

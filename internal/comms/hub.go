@@ -6,9 +6,10 @@ import "encoding/json"
 type TileType string
 
 const (
-	TileRoad  TileType = "road"
-	TileHouse TileType = "house"
-	TileEmpty TileType = "empty"
+	TileRoad         TileType = "road"
+	TileHouse        TileType = "house"
+	TileEmpty        TileType = "empty"
+	TileIntersection TileType = "intersection"
 )
 
 type Tile struct {
@@ -43,6 +44,9 @@ type Agent struct {
 
 	PrevX int `json:"-"`
 	PrevY int `json:"-"`
+
+	// Remaining planned cells while crossing an intersection box.
+	Route []cell `json:"-"`
 }
 
 type Envelope struct {

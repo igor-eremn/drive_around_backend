@@ -1,17 +1,27 @@
 package comms
 
-import "sync"
+import (
+	"math/rand"
+	"sync"
+)
 
 const emptyAgentVal = 0 // change if your coordMap uses -1 for empty
 
+// Cap on cars inside one intersection box. The 2x2 ring can only deadlock
+// when all four tiles are occupied by circulating cars, so three is safe.
+const maxAgentsInBox = 3
+
 type Simulation struct {
-	mu       sync.RWMutex
-	grid     Grid
-	agents   []Agent
-	coordMap CoordMap
-	tick     uint64
-	paused   bool
-	initial  initialSnapshot
+	mu            sync.RWMutex
+	grid          Grid
+	agents        []Agent
+	intersections []Intersection
+	interIndex    map[cell]int // box tile -> index into intersections
+	coordMap      CoordMap
+	tick          uint64
+	paused        bool
+	rng           *rand.Rand
+	initial       initialSnapshot
 }
 
 type initialSnapshot struct {
@@ -19,14 +29,24 @@ type initialSnapshot struct {
 	agents []Agent
 }
 
-func NewSimulation(grid Grid, agents []Agent) *Simulation {
+func NewSimulation(grid Grid, agents []Agent, intersections []Intersection) *Simulation {
 	gridCopy := cloneGrid(grid)
 	agentsCopy := cloneAgents(agents)
 
+	interIndex := make(map[cell]int, len(intersections)*4)
+	for i, it := range intersections {
+		for _, c := range it.ring() {
+			interIndex[c] = i
+		}
+	}
+
 	return &Simulation{
-		grid:     gridCopy,
-		agents:   agentsCopy,
-		coordMap: BuildCoordMap(gridCopy, agentsCopy),
+		grid:          gridCopy,
+		agents:        agentsCopy,
+		intersections: intersections,
+		interIndex:    interIndex,
+		coordMap:      BuildCoordMap(gridCopy, agentsCopy),
+		rng:           rand.New(rand.NewSource(1)),
 		initial: initialSnapshot{
 			grid:   cloneGrid(gridCopy),
 			agents: cloneAgents(agentsCopy),
@@ -38,6 +58,36 @@ func (s *Simulation) Snapshot() (Grid, []Agent, CoordMap) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return cloneGrid(s.grid), cloneAgents(s.agents), cloneCoordMap(s.coordMap)
+}
+
+// LightsSnapshot returns the current state of every traffic light.
+func (s *Simulation) LightsSnapshot() []LightState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lightsLocked()
+}
+
+func (s *Simulation) lightsLocked() []LightState {
+	lights := make([]LightState, 0, len(s.intersections))
+	for _, it := range s.intersections {
+		if !it.Lighted() {
+			continue
+		}
+		arms := make([]RoadDir, 0, 4)
+		for _, arm := range []RoadDir{RoadN, RoadE, RoadS, RoadW} {
+			if it.Arms[arm] {
+				arms = append(arms, arm)
+			}
+		}
+		lights = append(lights, LightState{
+			ID:    it.ID,
+			X:     it.X,
+			Y:     it.Y,
+			Green: lightPhase(it, s.tick),
+			Arms:  arms,
+		})
+	}
+	return lights
 }
 
 func (s *Simulation) IsPaused() bool {
@@ -67,16 +117,17 @@ func (s *Simulation) Restart() (uint64, []Agent, CoordMap) {
 	s.coordMap = BuildCoordMap(s.grid, s.agents)
 	s.tick = 0
 	s.paused = false
+	s.rng = rand.New(rand.NewSource(1))
 
 	return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap)
 }
 
-func (s *Simulation) Step() (uint64, []Agent, CoordMap) {
+func (s *Simulation) Step() (uint64, []Agent, CoordMap, []LightState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.paused {
-		return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap)
+		return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap), s.lightsLocked()
 	}
 
 	s.coordMap = BuildCoordMap(s.grid, s.agents)
@@ -86,7 +137,7 @@ func (s *Simulation) Step() (uint64, []Agent, CoordMap) {
 	}
 
 	s.tick++
-	return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap)
+	return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap), s.lightsLocked()
 }
 
 func (s *Simulation) stepAgent(index int) {
@@ -96,86 +147,123 @@ func (s *Simulation) stepAgent(index int) {
 		return
 	}
 
+	// Mid-intersection: follow the planned route, queueing if blocked.
+	if len(a.Route) > 0 {
+		next := a.Route[0]
+		if !s.cellFree(next.X, next.Y) {
+			return
+		}
+		s.moveTo(index, next.X, next.Y)
+		s.agents[index].Route = a.Route[1:]
+		return
+	}
+
 	tile := s.grid.Tiles[a.Y][a.X]
 	if tile.Type != TileRoad {
 		return
 	}
 
-	nx, ny, ok := s.nextByTileDirection(a.X, a.Y, tile.Dir)
+	for _, c := range candidateCells(a.X, a.Y, tile.Dir) {
+		if !s.inBounds(c.X, c.Y) {
+			continue
+		}
+		target := s.grid.Tiles[c.Y][c.X]
+
+		if target.Type == TileIntersection {
+			s.tryEnterIntersection(index, c, tile.Dir)
+			return
+		}
+		if target.Type == TileRoad && s.coordMap.Agent[c.Y][c.X] == emptyAgentVal {
+			s.moveTo(index, c.X, c.Y)
+			return
+		}
+	}
+}
+
+// tryEnterIntersection moves the agent onto the box entry tile if the light
+// is green for its approach, the box has room, and the entry tile is free.
+func (s *Simulation) tryEnterIntersection(index int, entry cell, heading RoadDir) {
+	interIdx, ok := s.interIndex[entry]
 	if !ok {
 		return
 	}
+	it := s.intersections[interIdx]
 
-	// update occupancy
+	if !lightAllowsEntry(it, heading, s.tick) {
+		return
+	}
+	if s.boxOccupancy(it) >= maxAgentsInBox {
+		return
+	}
+
+	route, ok := planRoute(it, heading, s.rng)
+	if !ok {
+		return
+	}
+	first := route[0]
+	if !s.cellFree(first.X, first.Y) {
+		return
+	}
+
+	s.moveTo(index, first.X, first.Y)
+	s.agents[index].Route = route[1:]
+}
+
+func (s *Simulation) boxOccupancy(it Intersection) int {
+	count := 0
+	for _, c := range it.ring() {
+		if s.inBounds(c.X, c.Y) && s.coordMap.Agent[c.Y][c.X] != emptyAgentVal {
+			count++
+		}
+	}
+	return count
+}
+
+// cellFree reports whether a cell is drivable (road or intersection) and
+// unoccupied.
+func (s *Simulation) cellFree(x, y int) bool {
+	if !s.inBounds(x, y) {
+		return false
+	}
+	t := s.grid.Tiles[y][x].Type
+	if t != TileRoad && t != TileIntersection {
+		return false
+	}
+	return s.coordMap.Agent[y][x] == emptyAgentVal
+}
+
+func (s *Simulation) moveTo(index int, x, y int) {
+	a := s.agents[index]
 	s.coordMap.Agent[a.Y][a.X] = emptyAgentVal
-	s.coordMap.Agent[ny][nx] = index + 1
-
-	a.X, a.Y = nx, ny
+	s.coordMap.Agent[y][x] = index + 1
+	a.PrevX, a.PrevY = a.X, a.Y
+	a.X, a.Y = x, y
 	s.agents[index] = a
 }
 
-func (s *Simulation) nextByTileDirection(x, y int, dir RoadDir) (int, int, bool) {
-
-	// helper to test candidate
-	try := func(nx, ny int) (int, int, bool) {
-		if !s.inBounds(nx, ny) {
-			return 0, 0, false
-		}
-		if s.grid.Tiles[ny][nx].Type != TileRoad {
-			return 0, 0, false
-		}
-		if s.coordMap.Agent[ny][nx] != emptyAgentVal {
-			return 0, 0, false
-		}
-		return nx, ny, true
-	}
-
+// candidateCells lists target cells for a tile direction, in priority order.
+// Diagonals are corner tiles: try one axis, then the other. The order is
+// chosen so cars never cross into the adjacent opposite lane.
+func candidateCells(x, y int, dir RoadDir) []cell {
 	switch dir {
-
 	case RoadN:
-		return try(x, y-1)
-
+		return []cell{{x, y - 1}}
 	case RoadS:
-		return try(x, y+1)
-
+		return []cell{{x, y + 1}}
 	case RoadE:
-		return try(x+1, y)
-
+		return []cell{{x + 1, y}}
 	case RoadW:
-		return try(x-1, y)
-
-	// diagonals = corner tiles
-	// try one axis then the other
-	// whichever is road wins
-
+		return []cell{{x - 1, y}}
 	case RoadNE:
-		if nx, ny, ok := try(x+1, y); ok {
-			return nx, ny, true
-		}
-		return try(x, y-1)
-
+		return []cell{{x + 1, y}, {x, y - 1}}
 	case RoadNW:
-		// y-1 must come first: x-1 would cross into the adjacent outer lane
-		if nx, ny, ok := try(x, y-1); ok {
-			return nx, ny, true
-		}
-		return try(x-1, y)
-
+		return []cell{{x, y - 1}, {x - 1, y}}
 	case RoadSE:
-		// y+1 must come first: x+1 would cross into the adjacent outer lane
-		if nx, ny, ok := try(x, y+1); ok {
-			return nx, ny, true
-		}
-		return try(x+1, y)
-
+		return []cell{{x, y + 1}, {x + 1, y}}
 	case RoadSW:
-		if nx, ny, ok := try(x-1, y); ok {
-			return nx, ny, true
-		}
-		return try(x, y+1)
+		return []cell{{x - 1, y}, {x, y + 1}}
 	}
-
-	return 0, 0, false
+	return nil
 }
 
 func (s *Simulation) inBounds(x, y int) bool {

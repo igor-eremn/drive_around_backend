@@ -80,8 +80,9 @@ func StartTicker(hub *Hub, sim *Simulation, controller *TickController) {
 			var tick uint64
 			var agents []Agent
 			var coordMap CoordMap
+			var lights []LightState
 			if sim != nil {
-				tick, agents, coordMap = sim.Step()
+				tick, agents, coordMap, lights = sim.Step()
 			}
 			if err := hub.BroadcastJSON("server.tick", TickPayload{
 				Tick:       tick,
@@ -96,6 +97,9 @@ func StartTicker(hub *Hub, sim *Simulation, controller *TickController) {
 				}
 				if err := hub.BroadcastJSON("coordmap.update", coordMap); err != nil {
 					log.Printf("failed to broadcast coordmap.update: %v", err)
+				}
+				if err := hub.BroadcastJSON("lights.update", lights); err != nil {
+					log.Printf("failed to broadcast lights.update: %v", err)
 				}
 			}
 		}
