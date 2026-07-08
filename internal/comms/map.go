@@ -18,27 +18,30 @@ type Building struct {
 
 // CityMap builds the 200x200 city:
 //
-//   - a 6-lane ring highway around everything (3 lanes per direction,
-//     rows/cols 1..6) — a closed loop with no traffic lights where cars
-//     change lanes
+//   - a 4-lane ONE-WAY ring highway around everything (rings 1..4, clockwise)
+//     with no traffic lights; fast cars overtake across lanes
+//   - exit and entry RAMPS crossing the gap (rings 5..11) connect the
+//     highway's inner lane with the city perimeter, so traffic circulates
+//     between highway and city
 //   - a river (water tiles, rows 95..100) crossing the whole map; every road
 //     that crosses it becomes a bridge
-//   - inside the highway: a 2-lane city perimeter (rows/cols 12/13 and
-//     186/187) and internal 2-lane roads every 24 tiles, with traffic lights
-//     at every crossing
+//   - inside: a 2-lane city perimeter (rings 12/13) and internal 2-lane
+//     roads every 24 tiles, with traffic lights at every crossing
 //   - city blocks densely filled with buildings, taller toward downtown
 //
-// Lane convention everywhere:
+// Lane convention on two-way roads:
 //
 //	horizontal pair: top row = W, bottom row = E
 //	vertical pair:   left col = S, right col = N
 func CityMap() (Grid, []Intersection, []Agent, []Building) {
 	const size = 200
-	const hwMin, hwLanes = 1, 3 // highway occupies rings 1..6
-	const cityLo = 12           // city perimeter outer ring
+	const hwMin, hwLanes = 1, 4      // one-way highway rings 1..4
+	const cityLo = 12                // city perimeter outer ring
 	const cityHi = size - 1 - cityLo // 187
-	riverRows := [2]int{95, 100} // inclusive band
+	riverRows := [2]int{95, 100}     // inclusive band
 	internal := []int{36, 60, 84, 108, 132, 156}
+	exitRampsAt := []int{70, 126}  // highway -> city, per side
+	entryRampsAt := []int{58, 148} // city -> highway, per side
 
 	tiles := make([][]Tile, size)
 	for y := 0; y < size; y++ {
@@ -94,17 +97,84 @@ func CityMap() (Grid, []Intersection, []Agent, []Building) {
 		}
 	}
 
-	// ── Ring highway: 3 outer lanes one way, 3 inner lanes the other ──
+	// ── Ring highway: 4 one-way lanes (style B = clockwise) ──
 	for k := 0; k < hwLanes; k++ {
-		loopLane(hwMin+k, size-1-hwMin-k, true)
-	}
-	for k := hwLanes; k < 2*hwLanes; k++ {
 		loopLane(hwMin+k, size-1-hwMin-k, false)
+	}
+	// Mark highway tiles: fast cars may take two steps per tick there.
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			ring := x
+			if y < ring {
+				ring = y
+			}
+			if size-1-x < ring {
+				ring = size - 1 - x
+			}
+			if size-1-y < ring {
+				ring = size - 1 - y
+			}
+			if ring >= hwMin && ring < hwMin+hwLanes && tiles[y][x].Type == TileRoad {
+				tiles[y][x].Highway = true
+			}
+		}
 	}
 
 	// ── City perimeter (2-lane) ──
 	loopLane(cityLo, cityHi, true)
 	loopLane(cityLo+1, cityHi-1, false)
+
+	// ── Highway ramps across the gap (rings 5..11) ──
+	// Exits leave the highway's inner (right-hand) lane; entries feed it.
+	hwInner := hwMin + hwLanes - 1        // innermost highway ring (4)
+	gapLo, gapHi := hwInner+1, cityLo-1   // 5..11
+	hiEdge := size - 1 - hwInner          // 195
+	gapLo2, gapHi2 := size-1-gapHi, size-1-gapLo // 188..194
+
+	for _, c := range exitRampsAt {
+		// top: highway E lane -> ramp S -> city W lane
+		tiles[hwInner][c].Ramp = RoadS
+		for y := gapLo; y <= gapHi; y++ {
+			road(c, y, RoadS)
+		}
+		// bottom: highway W lane -> ramp N -> city E lane
+		tiles[hiEdge][c].Ramp = RoadN
+		for y := gapLo2; y <= gapHi2; y++ {
+			road(c, y, RoadN)
+		}
+		// left: highway N lane -> ramp E -> city S lane
+		tiles[c][hwInner].Ramp = RoadE
+		for x := gapLo; x <= gapHi; x++ {
+			road(x, c, RoadE)
+		}
+		// right: highway S lane -> ramp W -> city N lane
+		tiles[c][hiEdge].Ramp = RoadW
+		for x := gapLo2; x <= gapHi2; x++ {
+			road(x, c, RoadW)
+		}
+	}
+	for _, c := range entryRampsAt {
+		// top: city W lane -> ramp N -> highway E lane
+		tiles[cityLo][c].Ramp = RoadN
+		for y := gapLo; y <= gapHi; y++ {
+			road(c, y, RoadN)
+		}
+		// bottom: city E lane -> ramp S -> highway W lane
+		tiles[cityHi][c].Ramp = RoadS
+		for y := gapLo2; y <= gapHi2; y++ {
+			road(c, y, RoadS)
+		}
+		// left: city S lane -> ramp W -> highway N lane
+		tiles[c][cityLo].Ramp = RoadW
+		for x := gapLo; x <= gapHi; x++ {
+			road(x, c, RoadW)
+		}
+		// right: city N lane -> ramp E -> highway S lane
+		tiles[c][cityHi].Ramp = RoadE
+		for x := gapLo2; x <= gapHi2; x++ {
+			road(x, c, RoadE)
+		}
+	}
 
 	// ── Internal roads spanning the city ──
 	for _, v := range internal {
@@ -274,10 +344,15 @@ func cityAgents(grid Grid, count int) []Agent {
 	agents := make([]Agent, 0, count)
 	for i := 0; i < len(candidates) && len(agents) < count; i += step {
 		c := candidates[i]
+		speed := 1
+		if len(agents)%3 == 0 {
+			speed = 2 // every third car is a fast one (double-steps on highway)
+		}
 		agents = append(agents, Agent{
-			ID: "agent-" + strconv.Itoa(len(agents)+1),
-			X:  c.X,
-			Y:  c.Y,
+			ID:    "agent-" + strconv.Itoa(len(agents)+1),
+			X:     c.X,
+			Y:     c.Y,
+			Speed: speed,
 		})
 	}
 	return agents

@@ -18,6 +18,11 @@ type Tile struct {
 	Dir  RoadDir  `json:"dir,omitempty"`
 	// Bridge marks a road tile that crosses water (rendered with railings).
 	Bridge bool `json:"bridge,omitempty"`
+	// Ramp is an optional fork: cars on this tile sometimes leave their lane
+	// toward this direction (highway exits / entries).
+	Ramp RoadDir `json:"ramp,omitempty"`
+	// Highway marks tiles where fast cars may take two steps per tick.
+	Highway bool `json:"highway,omitempty"`
 }
 
 type RoadDir string
@@ -44,6 +49,8 @@ type Agent struct {
 	ID string `json:"id"`
 	X  int    `json:"x"`
 	Y  int    `json:"y"`
+	// Tiles per tick on highway tiles (1 = normal, 2 = fast).
+	Speed int `json:"speed,omitempty"`
 
 	PrevX int `json:"-"`
 	PrevY int `json:"-"`

@@ -59,8 +59,15 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 	sim := NewSimulation(grid, agents, intersections, buildings)
 
 	crossedBox := false
+	leftHighway := false
+	enteredHighway := false
+	wasOnHighway := map[string]bool{}
+	for _, a := range agents {
+		wasOnHighway[a.ID] = grid.Tiles[a.Y][a.X].Highway
+	}
+
 	for step := 0; step < 800; step++ {
-		_, snapshot, _, _ := sim.Step()
+		_, snapshot, _ := sim.Step()
 
 		seen := map[cell]bool{}
 		for _, a := range snapshot {
@@ -77,11 +84,29 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 				t.Fatalf("step %d: two agents on tile (%d,%d)", step, a.X, a.Y)
 			}
 			seen[pos] = true
+
+			// Track highway <-> city transitions (ramps must be usable).
+			onHighway := tile.Type == TileRoad && tile.Highway
+			if tile.Type == TileRoad {
+				if wasOnHighway[a.ID] && !onHighway {
+					leftHighway = true
+				}
+				if !wasOnHighway[a.ID] && onHighway {
+					enteredHighway = true
+				}
+				wasOnHighway[a.ID] = onHighway
+			}
 		}
 	}
 
 	if !crossedBox {
 		t.Fatal("no agent ever entered an intersection in 800 steps")
+	}
+	if !leftHighway {
+		t.Fatal("no agent ever exited the highway in 800 steps")
+	}
+	if !enteredHighway {
+		t.Fatal("no agent ever entered the highway in 800 steps")
 	}
 }
 
@@ -115,7 +140,7 @@ func TestRedLightBlocksEntry(t *testing.T) {
 	enteredOnGreen := false
 	for step := 0; step < int(lightCycleTicks)*3; step++ {
 		phaseBefore := lightPhase(target, sim.tick)
-		_, agents, _, _ := sim.Step()
+		_, agents, _ := sim.Step()
 		a := agents[0]
 		inBox := grid.Tiles[a.Y][a.X].Type == TileIntersection
 

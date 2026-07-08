@@ -11,9 +11,12 @@ const emptyAgentVal = 0 // change if your coordMap uses -1 for empty
 // when all four tiles are occupied by circulating cars, so three is safe.
 const maxAgentsInBox = 3
 
-// Chance per tick that a car on a straight lane drifts into an adjacent
-// same-direction lane even when not blocked (keeps multi-lane roads alive).
-const laneChangeChance = 0.04
+// Chance that a car on a ramp-fork tile actually takes the ramp.
+const rampTakeChance = 0.35
+
+// Chance per tick that an unobstructed car merges back toward the right
+// lane (keep-right discipline; overtaking happens on the left when blocked).
+const keepRightChance = 0.15
 
 type Simulation struct {
 	mu            sync.RWMutex
@@ -133,109 +136,135 @@ func (s *Simulation) Restart() (uint64, []Agent, CoordMap) {
 	return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap)
 }
 
-func (s *Simulation) Step() (uint64, []Agent, CoordMap, []LightState) {
+func (s *Simulation) Step() (uint64, []Agent, []LightState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.paused {
-		return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap), s.lightsLocked()
+		return s.tick, cloneAgents(s.agents), s.lightsLocked()
 	}
 
-	s.coordMap = BuildCoordMap(s.grid, s.agents)
-
+	// The occupancy map is maintained incrementally by moveTo — rebuilding
+	// and cloning the full 200x200 grid every tick was pure GC pressure.
 	for i := range s.agents {
 		s.stepAgent(i)
 	}
 
 	s.tick++
-	return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap), s.lightsLocked()
+	return s.tick, cloneAgents(s.agents), s.lightsLocked()
 }
 
 func (s *Simulation) stepAgent(index int) {
+	if !s.stepAgentOnce(index) {
+		return
+	}
+	// Fast cars take a second step per tick while on highway tiles.
+	a := s.agents[index]
+	if a.Speed >= 2 && len(a.Route) == 0 && s.inBounds(a.X, a.Y) && s.grid.Tiles[a.Y][a.X].Highway {
+		s.stepAgentOnce(index)
+	}
+}
+
+func (s *Simulation) stepAgentOnce(index int) bool {
 	a := s.agents[index]
 
 	if !s.inBounds(a.X, a.Y) {
-		return
+		return false
 	}
 
 	// Mid-intersection: follow the planned route, queueing if blocked.
 	if len(a.Route) > 0 {
 		next := a.Route[0]
 		if !s.cellFree(next.X, next.Y) {
-			return
+			return false
 		}
 		s.moveTo(index, next.X, next.Y)
 		s.agents[index].Route = a.Route[1:]
-		return
+		return true
 	}
 
 	tile := s.grid.Tiles[a.Y][a.X]
 	if tile.Type != TileRoad {
-		return
+		return false
 	}
 
 	switch tile.Dir {
 	case RoadN, RoadS, RoadE, RoadW:
-		s.stepStraight(index, a, tile.Dir)
+		return s.stepStraight(index, a, tile)
 	case RoadNE, RoadNW, RoadSE, RoadSW:
-		s.stepCorner(index, a, tile.Dir)
+		return s.stepCorner(index, a, tile.Dir)
 	}
+	return false
 }
 
-func (s *Simulation) stepStraight(index int, a Agent, dir RoadDir) {
+func (s *Simulation) stepStraight(index int, a Agent, tile Tile) bool {
+	dir := tile.Dir
 	dx, dy := dirDelta(dir)
 	fx, fy := a.X+dx, a.Y+dy
 
-	// Occasional voluntary lane change (also advances one tile forward).
-	if s.rng.Float64() < laneChangeChance && s.tryLaneChange(index, a, dir, dx, dy) {
-		return
+	// Ramp fork: some cars leave their lane toward the ramp direction
+	// (highway exits and entries).
+	if tile.Ramp != RoadNone && s.rng.Float64() < rampTakeChance {
+		rdx, rdy := dirDelta(tile.Ramp)
+		rx, ry := a.X+rdx, a.Y+rdy
+		if s.inBounds(rx, ry) {
+			t := s.grid.Tiles[ry][rx]
+			if t.Type == TileRoad && t.Dir == tile.Ramp && s.coordMap.Agent[ry][rx] == emptyAgentVal {
+				s.moveTo(index, rx, ry)
+				return true
+			}
+		}
 	}
 
 	if !s.inBounds(fx, fy) {
-		return
+		return false
 	}
 	target := s.grid.Tiles[fy][fx]
 
 	if target.Type == TileIntersection {
-		s.tryEnterIntersection(index, cell{fx, fy}, dir)
-		return
+		return s.tryEnterIntersection(index, cell{fx, fy}, dir)
 	}
 	if target.Type != TileRoad {
-		return
+		return false
 	}
-	if s.coordMap.Agent[fy][fx] == emptyAgentVal {
-		s.moveTo(index, fx, fy)
-		return
-	}
-	// Blocked: overtake into an adjacent same-direction lane.
-	s.tryLaneChange(index, a, dir, dx, dy)
-}
 
-// tryLaneChange moves diagonally forward into a neighbouring lane that runs
-// the same direction (never across a divider — the target must share the
-// exact lane direction).
-func (s *Simulation) tryLaneChange(index int, a Agent, dir RoadDir, dx, dy int) bool {
-	px, py := dy, dx // perpendicular to the travel direction
-	sides := [2]int{1, -1}
-	if s.rng.Intn(2) == 0 {
-		sides = [2]int{-1, 1}
-	}
-	for _, side := range sides {
-		tx, ty := a.X+dx+px*side, a.Y+dy+py*side
-		if !s.inBounds(tx, ty) {
-			continue
+	if s.coordMap.Agent[fy][fx] == emptyAgentVal {
+		// Keep-right discipline: unobstructed cars occasionally merge back
+		// toward the right lane, freeing the left lane for overtaking.
+		if s.rng.Float64() < keepRightChance {
+			rx, ry := -dy, dx // driver's right
+			if s.tryMerge(index, a, dir, a.X+dx+rx, a.Y+dy+ry) {
+				return true
+			}
 		}
-		t := s.grid.Tiles[ty][tx]
-		if t.Type != TileRoad || t.Dir != dir {
-			continue
-		}
-		if s.coordMap.Agent[ty][tx] != emptyAgentVal {
-			continue
-		}
-		s.moveTo(index, tx, ty)
+		s.moveTo(index, fx, fy)
 		return true
 	}
-	return false
+
+	// Blocked: overtake on the left first, then the right.
+	lx, ly := dy, -dx // driver's left
+	if s.tryMerge(index, a, dir, a.X+dx+lx, a.Y+dy+ly) {
+		return true
+	}
+	return s.tryMerge(index, a, dir, a.X+dx-lx, a.Y+dy-ly)
+}
+
+// tryMerge moves diagonally forward into a neighbouring lane that runs the
+// same direction (never across a divider — the target must share the exact
+// lane direction).
+func (s *Simulation) tryMerge(index int, a Agent, dir RoadDir, tx, ty int) bool {
+	if !s.inBounds(tx, ty) {
+		return false
+	}
+	t := s.grid.Tiles[ty][tx]
+	if t.Type != TileRoad || t.Dir != dir {
+		return false
+	}
+	if s.coordMap.Agent[ty][tx] != emptyAgentVal {
+		return false
+	}
+	s.moveTo(index, tx, ty)
+	return true
 }
 
 // stepCorner resolves diagonal corner tiles. The two exits are the diagonal's
@@ -243,7 +272,7 @@ func (s *Simulation) tryLaneChange(index int, a Agent, dir RoadDir, dx, dy int) 
 // (arriving heading W on a SW tile means exit S). Targets must be lanes that
 // run exactly the way we'd move, which structurally prevents ever crossing
 // into an opposite-direction lane.
-func (s *Simulation) stepCorner(index int, a Agent, dir RoadDir) {
+func (s *Simulation) stepCorner(index int, a Agent, dir RoadDir) bool {
 	compA, compB := diagonalComponents(dir)
 
 	first, second := compA, compB
@@ -265,8 +294,9 @@ func (s *Simulation) stepCorner(index int, a Agent, dir RoadDir) {
 			continue
 		}
 		s.moveTo(index, nx, ny)
-		return
+		return true
 	}
+	return false
 }
 
 func dirDelta(dir RoadDir) (int, int) {
@@ -314,32 +344,64 @@ func arrivalDir(dx, dy int) (RoadDir, bool) {
 }
 
 // tryEnterIntersection moves the agent onto the box entry tile if the light
-// is green for its approach, the box has room, and the entry tile is free.
-func (s *Simulation) tryEnterIntersection(index int, entry cell, heading RoadDir) {
+// is green for its approach, the box has room, the entry tile is free, and —
+// for left turns — there is a gap in oncoming traffic.
+func (s *Simulation) tryEnterIntersection(index int, entry cell, heading RoadDir) bool {
 	interIdx, ok := s.interIndex[entry]
 	if !ok {
-		return
+		return false
 	}
 	it := s.intersections[interIdx]
 
 	if !lightAllowsEntry(it, heading, s.tick) {
-		return
+		return false
 	}
 	if s.boxOccupancy(it) >= maxAgentsInBox {
-		return
+		return false
 	}
 
 	route, ok := planRoute(it, heading, s.rng)
 	if !ok {
-		return
+		return false
+	}
+	// A left turn crosses the oncoming flow: 3 box cells + the exit cell.
+	// Straight-through traffic has priority — the left-turner waits for a
+	// gap (and may re-plan a different exit next tick).
+	if len(route) == 4 && s.oncomingApproaching(it, heading) {
+		return false
 	}
 	first := route[0]
 	if !s.cellFree(first.X, first.Y) {
-		return
+		return false
 	}
 
 	s.moveTo(index, first.X, first.Y)
 	s.agents[index].Route = route[1:]
+	return true
+}
+
+// oncomingApproaching reports whether a car is at or just before the
+// opposite approach of the intersection (the traffic a left turn crosses).
+func (s *Simulation) oncomingApproaching(it Intersection, heading RoadDir) bool {
+	if !it.Arms[heading] {
+		return false // no oncoming arm at all
+	}
+	oncoming := oppositeDir(heading)
+	idx, ok := entryRingIndex(oncoming)
+	if !ok {
+		return false
+	}
+	entry := it.ring()[idx]
+	dx, dy := dirDelta(oncoming)
+	appX, appY := entry.X-dx, entry.Y-dy
+
+	if s.inBounds(entry.X, entry.Y) && s.coordMap.Agent[entry.Y][entry.X] != emptyAgentVal {
+		return true
+	}
+	if s.inBounds(appX, appY) && s.coordMap.Agent[appY][appX] != emptyAgentVal {
+		return true
+	}
+	return false
 }
 
 func (s *Simulation) boxOccupancy(it Intersection) int {

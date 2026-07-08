@@ -81,7 +81,7 @@ func StartTicker(hub *Hub, sim *Simulation, controller *TickController) {
 			var agents []Agent
 			var lights []LightState
 			if sim != nil {
-				tick, agents, _, lights = sim.Step()
+				tick, agents, lights = sim.Step()
 			}
 			if err := hub.BroadcastJSON("server.tick", TickPayload{
 				Tick:       tick,
