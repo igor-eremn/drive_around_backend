@@ -79,10 +79,9 @@ func StartTicker(hub *Hub, sim *Simulation, controller *TickController) {
 		case t := <-ticker.C:
 			var tick uint64
 			var agents []Agent
-			var coordMap CoordMap
 			var lights []LightState
 			if sim != nil {
-				tick, agents, coordMap, lights = sim.Step()
+				tick, agents, _, lights = sim.Step()
 			}
 			if err := hub.BroadcastJSON("server.tick", TickPayload{
 				Tick:       tick,
@@ -95,9 +94,9 @@ func StartTicker(hub *Hub, sim *Simulation, controller *TickController) {
 				if err := hub.BroadcastJSON("agents.update", agents); err != nil {
 					log.Printf("failed to broadcast agents.update: %v", err)
 				}
-				if err := hub.BroadcastJSON("coordmap.update", coordMap); err != nil {
-					log.Printf("failed to broadcast coordmap.update: %v", err)
-				}
+				// coordmap.update is intentionally not broadcast per tick: at
+				// 200x200 it dwarfs every other payload and the frontend does
+				// not consume it (coordmap.init is still served on request).
 				if err := hub.BroadcastJSON("lights.update", lights); err != nil {
 					log.Printf("failed to broadcast lights.update: %v", err)
 				}

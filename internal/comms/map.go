@@ -1,26 +1,46 @@
 package comms
 
-import "strconv"
+import (
+	"math/rand"
+	"strconv"
+)
 
-// CityMap builds the 60x60 city:
+// Building is a block-shaped structure occupying WxD tiles at (X, Y).
+// Floors drives rendered height; Kind selects the facade style.
+type Building struct {
+	X      int `json:"x"`
+	Y      int `json:"y"`
+	W      int `json:"w"`
+	D      int `json:"d"`
+	Floors int `json:"floors"`
+	Kind   int `json:"kind"`
+}
+
+// CityMap builds the 200x200 city:
 //
-//   - a two-lane perimeter loop (rows/cols 1,2 and 57,58) with diagonal
-//     corner tiles, same pattern as the old 20x20 map
-//   - two internal vertical roads (cols 19/20 and 39/40) and two internal
-//     horizontal roads (rows 19/20 and 39/40) spanning the whole map
-//   - every road crossing becomes a 2x2 intersection box: 4 four-way boxes
-//     inside, 8 three-way (T) boxes where internal roads meet the perimeter;
-//     all of them run traffic lights
+//   - a two-lane perimeter loop (rows/cols 1,2 and 197,198) with diagonal
+//     corner tiles
+//   - internal vertical and horizontal two-lane roads every 24 tiles
+//     (cols/rows 25/26, 49/50, ... 169/170), spanning the whole map
+//   - every road crossing becomes a 2x2 intersection box; all of them run
+//     traffic lights (four-way inside, three-way T along the perimeter)
+//   - city blocks are filled with procedurally placed buildings (1x1 up to
+//     2x2 footprints), taller toward the map center
 //
 // Lane convention everywhere:
 //
 //	horizontal pair: top row = W, bottom row = E
 //	vertical pair:   left col = S, right col = N
-func CityMap() (Grid, []Intersection, []Agent) {
-	const size = 60
+func CityMap() (Grid, []Intersection, []Agent, []Building) {
+	const size = 200
 	const lo = 1        // first road row/col
-	const hi = size - 3 // top row/col of the far road pair (57)
-	internal := []int{19, 39}
+	const hi = size - 3 // top row/col of the far road pair
+	const roadSpacing = 24
+
+	internal := []int{}
+	for v := lo + roadSpacing; v <= hi-roadSpacing/2; v += roadSpacing {
+		internal = append(internal, v)
+	}
 
 	tiles := make([][]Tile, size)
 	for y := 0; y < size; y++ {
@@ -35,28 +55,28 @@ func CityMap() (Grid, []Intersection, []Agent) {
 	}
 
 	// ── Perimeter loop (with diagonal corner tiles) ──
-	// Top pair: row 1 = W (outer), row 2 = E (inner)
+	// Top pair: row lo = W (outer), row lo+1 = E (inner)
 	for x := lo + 1; x <= hi+1; x++ {
 		road(x, lo, RoadW)
 	}
 	for x := lo + 2; x <= hi; x++ {
 		road(x, lo+1, RoadE)
 	}
-	// Bottom pair: row 57 = W (inner), row 58 = E (outer)
+	// Bottom pair: row hi = W (inner), row hi+1 = E (outer)
 	for x := lo + 2; x <= hi; x++ {
 		road(x, hi, RoadW)
 	}
 	for x := lo + 1; x <= hi+1; x++ {
 		road(x, hi+1, RoadE)
 	}
-	// Left pair: col 1 = S (outer), col 2 = N (inner)
+	// Left pair: col lo = S (outer), col lo+1 = N (inner)
 	for y := lo + 1; y <= hi+1; y++ {
 		road(lo, y, RoadS)
 	}
 	for y := lo + 2; y <= hi; y++ {
 		road(lo+1, y, RoadN)
 	}
-	// Right pair: col 57 = S (inner), col 58 = N (outer)
+	// Right pair: col hi = S (inner), col hi+1 = N (outer)
 	for y := lo + 2; y <= hi; y++ {
 		road(hi, y, RoadS)
 	}
@@ -87,11 +107,8 @@ func CityMap() (Grid, []Intersection, []Agent) {
 		}
 	}
 
-	// ── Intersection boxes at every internal/road crossing ──
-	// Internal verticals cross: top perimeter, both internal horizontals,
-	// bottom perimeter. Internal horizontals additionally cross the left and
-	// right perimeter verticals.
-	origins := make([]cell, 0, 12)
+	// ── Intersection boxes at every road crossing ──
+	origins := make([]cell, 0, 128)
 	for _, v := range internal {
 		origins = append(origins, cell{v, lo}, cell{v, hi})
 		for _, h := range internal {
@@ -130,7 +147,87 @@ func CityMap() (Grid, []Intersection, []Agent) {
 		})
 	}
 
-	return grid, intersections, cityAgents(grid, 150)
+	buildings := placeBuildings(grid, lo, hi, internal)
+
+	return grid, intersections, cityAgents(grid, 150), buildings
+}
+
+// placeBuildings fills city blocks with buildings on a coarse lattice,
+// leaving a one-tile sidewalk gap around every road. Deterministic.
+func placeBuildings(grid Grid, lo, hi int, internal []int) []Building {
+	rng := rand.New(rand.NewSource(7))
+
+	// Left column of every vertical road pair (perimeter + internal), sorted.
+	roadCols := append([]int{lo}, internal...)
+	roadCols = append(roadCols, hi)
+
+	footprints := [][2]int{{1, 1}, {1, 1}, {1, 1}, {2, 1}, {1, 2}, {2, 2}}
+	center := float64(grid.Width) / 2
+
+	buildings := make([]Building, 0, 2048)
+
+	free := func(x, y, w, d int) bool {
+		for yy := y; yy < y+d; yy++ {
+			for xx := x; xx < x+w; xx++ {
+				if grid.Tiles[yy][xx].Type != TileEmpty {
+					return false
+				}
+			}
+		}
+		return true
+	}
+
+	for bi := 0; bi < len(roadCols)-1; bi++ {
+		for bj := 0; bj < len(roadCols)-1; bj++ {
+			// Block interior between road pairs, shrunk by one tile of sidewalk.
+			x0 := roadCols[bi] + 3
+			x1 := roadCols[bi+1] - 2
+			y0 := roadCols[bj] + 3
+			y1 := roadCols[bj+1] - 2
+
+			for y := y0; y <= y1; y += 3 {
+				for x := x0; x <= x1; x += 3 {
+					if rng.Float64() < 0.35 {
+						continue
+					}
+					fp := footprints[rng.Intn(len(footprints))]
+					w, d := fp[0], fp[1]
+					if x+w-1 > x1 || y+d-1 > y1 || !free(x, y, w, d) {
+						continue
+					}
+
+					// Taller toward downtown (map center).
+					dx := (float64(x) - center) / center
+					dy := (float64(y) - center) / center
+					dist := dx*dx + dy*dy // 0 center .. ~1 edge
+					boost := int((1 - dist) * 9)
+					if boost < 0 {
+						boost = 0
+					}
+					floors := 1 + rng.Intn(3)
+					if boost > 0 {
+						floors += rng.Intn(boost + 1)
+					}
+
+					for yy := y; yy < y+d; yy++ {
+						for xx := x; xx < x+w; xx++ {
+							grid.Tiles[yy][xx] = Tile{Type: TileHouse}
+						}
+					}
+					buildings = append(buildings, Building{
+						X:      x,
+						Y:      y,
+						W:      w,
+						D:      d,
+						Floors: floors,
+						Kind:   rng.Intn(3),
+					})
+				}
+			}
+		}
+	}
+
+	return buildings
 }
 
 func isRoadTile(grid Grid, x, y int) bool {

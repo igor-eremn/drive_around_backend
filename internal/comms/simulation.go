@@ -17,6 +17,7 @@ type Simulation struct {
 	agents        []Agent
 	intersections []Intersection
 	interIndex    map[cell]int // box tile -> index into intersections
+	buildings     []Building   // static; served to clients on request
 	coordMap      CoordMap
 	tick          uint64
 	paused        bool
@@ -29,7 +30,7 @@ type initialSnapshot struct {
 	agents []Agent
 }
 
-func NewSimulation(grid Grid, agents []Agent, intersections []Intersection) *Simulation {
+func NewSimulation(grid Grid, agents []Agent, intersections []Intersection, buildings []Building) *Simulation {
 	gridCopy := cloneGrid(grid)
 	agentsCopy := cloneAgents(agents)
 
@@ -45,6 +46,7 @@ func NewSimulation(grid Grid, agents []Agent, intersections []Intersection) *Sim
 		agents:        agentsCopy,
 		intersections: intersections,
 		interIndex:    interIndex,
+		buildings:     buildings,
 		coordMap:      BuildCoordMap(gridCopy, agentsCopy),
 		rng:           rand.New(rand.NewSource(1)),
 		initial: initialSnapshot{
@@ -58,6 +60,11 @@ func (s *Simulation) Snapshot() (Grid, []Agent, CoordMap) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return cloneGrid(s.grid), cloneAgents(s.agents), cloneCoordMap(s.coordMap)
+}
+
+// Buildings returns the static building list (never mutated after init).
+func (s *Simulation) Buildings() []Building {
+	return s.buildings
 }
 
 // LightsSnapshot returns the current state of every traffic light.

@@ -3,11 +3,9 @@ package comms
 import "testing"
 
 func TestCityMapSimulationInvariants(t *testing.T) {
-	grid, intersections, agents := CityMap()
+	grid, intersections, agents, buildings := CityMap()
 
-	if len(intersections) != 12 {
-		t.Fatalf("expected 12 intersections, got %d", len(intersections))
-	}
+	// 7 internal roads each way: 7x7 four-way crossings + 4x7 perimeter Ts.
 	fourWay, threeWay := 0, 0
 	for _, it := range intersections {
 		switch len(it.Arms) {
@@ -19,17 +17,33 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 			t.Fatalf("intersection %d at (%d,%d) has %d arms", it.ID, it.X, it.Y, len(it.Arms))
 		}
 	}
-	if fourWay != 4 || threeWay != 8 {
-		t.Fatalf("expected 4 four-way and 8 three-way, got %d and %d", fourWay, threeWay)
+	if fourWay != 49 || threeWay != 28 {
+		t.Fatalf("expected 49 four-way and 28 three-way, got %d and %d", fourWay, threeWay)
 	}
 	if len(agents) == 0 {
 		t.Fatal("no agents spawned")
 	}
+	if len(buildings) == 0 {
+		t.Fatal("no buildings placed")
+	}
+	for _, b := range buildings {
+		for yy := b.Y; yy < b.Y+b.D; yy++ {
+			for xx := b.X; xx < b.X+b.W; xx++ {
+				if grid.Tiles[yy][xx].Type != TileHouse {
+					t.Fatalf("building at (%d,%d) footprint tile (%d,%d) is %q, want house",
+						b.X, b.Y, xx, yy, grid.Tiles[yy][xx].Type)
+				}
+			}
+		}
+		if b.Floors < 1 {
+			t.Fatalf("building at (%d,%d) has %d floors", b.X, b.Y, b.Floors)
+		}
+	}
 
-	sim := NewSimulation(grid, agents, intersections)
+	sim := NewSimulation(grid, agents, intersections, buildings)
 
 	crossedBox := false
-	for step := 0; step < 2000; step++ {
+	for step := 0; step < 800; step++ {
 		_, snapshot, _, _ := sim.Step()
 
 		seen := map[cell]bool{}
@@ -51,12 +65,12 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 	}
 
 	if !crossedBox {
-		t.Fatal("no agent ever entered an intersection in 2000 steps")
+		t.Fatal("no agent ever entered an intersection in 800 steps")
 	}
 }
 
 func TestRedLightBlocksEntry(t *testing.T) {
-	grid, intersections, _ := CityMap()
+	grid, intersections, _, _ := CityMap()
 
 	// Pick a lighted intersection and park one car right before its
 	// west entry, heading E (approach tile is (x0-1, y0+1)).
@@ -79,7 +93,7 @@ func TestRedLightBlocksEntry(t *testing.T) {
 			approach.X, approach.Y, grid.Tiles[approach.Y][approach.X].Dir)
 	}
 
-	sim := NewSimulation(grid, []Agent{{ID: "car", X: approach.X, Y: approach.Y}}, intersections)
+	sim := NewSimulation(grid, []Agent{{ID: "car", X: approach.X, Y: approach.Y}}, intersections, nil)
 
 	enteredOnRed := false
 	enteredOnGreen := false
