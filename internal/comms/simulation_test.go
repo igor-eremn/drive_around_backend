@@ -5,7 +5,7 @@ import "testing"
 func TestCityMapSimulationInvariants(t *testing.T) {
 	grid, intersections, agents, buildings := CityMap()
 
-	// 7 internal roads each way: 7x7 four-way crossings + 4x7 perimeter Ts.
+	// 6 internal roads each way: 6x6 four-way crossings + 4x6 perimeter Ts.
 	fourWay, threeWay := 0, 0
 	for _, it := range intersections {
 		switch len(it.Arms) {
@@ -17,8 +17,24 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 			t.Fatalf("intersection %d at (%d,%d) has %d arms", it.ID, it.X, it.Y, len(it.Arms))
 		}
 	}
-	if fourWay != 49 || threeWay != 28 {
-		t.Fatalf("expected 49 four-way and 28 three-way, got %d and %d", fourWay, threeWay)
+	if fourWay != 36 || threeWay != 24 {
+		t.Fatalf("expected 36 four-way and 24 three-way, got %d and %d", fourWay, threeWay)
+	}
+
+	// The river must be crossed by bridges.
+	bridges := 0
+	for y := 0; y < grid.Height; y++ {
+		for x := 0; x < grid.Width; x++ {
+			if grid.Tiles[y][x].Bridge {
+				if grid.Tiles[y][x].Type != TileRoad {
+					t.Fatalf("bridge tile (%d,%d) is not road", x, y)
+				}
+				bridges++
+			}
+		}
+	}
+	if bridges == 0 {
+		t.Fatal("no bridge tiles over the river")
 	}
 	if len(agents) == 0 {
 		t.Fatal("no agents spawned")

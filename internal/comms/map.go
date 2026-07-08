@@ -18,14 +18,15 @@ type Building struct {
 
 // CityMap builds the 200x200 city:
 //
-//   - a two-lane perimeter loop (rows/cols 1,2 and 197,198) with diagonal
-//     corner tiles
-//   - internal vertical and horizontal two-lane roads every 24 tiles
-//     (cols/rows 25/26, 49/50, ... 169/170), spanning the whole map
-//   - every road crossing becomes a 2x2 intersection box; all of them run
-//     traffic lights (four-way inside, three-way T along the perimeter)
-//   - city blocks are filled with procedurally placed buildings (1x1 up to
-//     2x2 footprints), taller toward the map center
+//   - a 6-lane ring highway around everything (3 lanes per direction,
+//     rows/cols 1..6) — a closed loop with no traffic lights where cars
+//     change lanes
+//   - a river (water tiles, rows 95..100) crossing the whole map; every road
+//     that crosses it becomes a bridge
+//   - inside the highway: a 2-lane city perimeter (rows/cols 12/13 and
+//     186/187) and internal 2-lane roads every 24 tiles, with traffic lights
+//     at every crossing
+//   - city blocks densely filled with buildings, taller toward downtown
 //
 // Lane convention everywhere:
 //
@@ -33,14 +34,11 @@ type Building struct {
 //	vertical pair:   left col = S, right col = N
 func CityMap() (Grid, []Intersection, []Agent, []Building) {
 	const size = 200
-	const lo = 1        // first road row/col
-	const hi = size - 3 // top row/col of the far road pair
-	const roadSpacing = 24
-
-	internal := []int{}
-	for v := lo + roadSpacing; v <= hi-roadSpacing/2; v += roadSpacing {
-		internal = append(internal, v)
-	}
+	const hwMin, hwLanes = 1, 3 // highway occupies rings 1..6
+	const cityLo = 12           // city perimeter outer ring
+	const cityHi = size - 1 - cityLo // 187
+	riverRows := [2]int{95, 100} // inclusive band
+	internal := []int{36, 60, 84, 108, 132, 156}
 
 	tiles := make([][]Tile, size)
 	for y := 0; y < size; y++ {
@@ -50,73 +48,88 @@ func CityMap() (Grid, []Intersection, []Agent, []Building) {
 		}
 	}
 
+	// Roads drawn over water become bridges.
 	road := func(x, y int, dir RoadDir) {
-		tiles[y][x] = Tile{Type: TileRoad, Dir: dir}
+		bridge := tiles[y][x].Type == TileWater
+		tiles[y][x] = Tile{Type: TileRoad, Dir: dir, Bridge: bridge}
 	}
 
-	// ── Perimeter loop (with diagonal corner tiles) ──
-	// Top pair: row lo = W (outer), row lo+1 = E (inner)
-	for x := lo + 1; x <= hi+1; x++ {
-		road(x, lo, RoadW)
+	// Rectangular loop lane on the square [min..max]^2.
+	// Style A: top W, left S, bottom E, right N (corners SW/NW/SE/NE).
+	// Style B: the opposite circulation (corners NE/SE/SW/NW).
+	loopLane := func(min, max int, styleA bool) {
+		if styleA {
+			for x := min; x <= max; x++ {
+				road(x, min, RoadW)
+				road(x, max, RoadE)
+			}
+			for y := min; y <= max; y++ {
+				road(min, y, RoadS)
+				road(max, y, RoadN)
+			}
+			road(min, min, RoadSW)
+			road(max, min, RoadNW)
+			road(min, max, RoadSE)
+			road(max, max, RoadNE)
+			return
+		}
+		for x := min; x <= max; x++ {
+			road(x, min, RoadE)
+			road(x, max, RoadW)
+		}
+		for y := min; y <= max; y++ {
+			road(min, y, RoadN)
+			road(max, y, RoadS)
+		}
+		road(min, min, RoadNE)
+		road(max, min, RoadSE)
+		road(min, max, RoadNW)
+		road(max, max, RoadSW)
 	}
-	for x := lo + 2; x <= hi; x++ {
-		road(x, lo+1, RoadE)
-	}
-	// Bottom pair: row hi = W (inner), row hi+1 = E (outer)
-	for x := lo + 2; x <= hi; x++ {
-		road(x, hi, RoadW)
-	}
-	for x := lo + 1; x <= hi+1; x++ {
-		road(x, hi+1, RoadE)
-	}
-	// Left pair: col lo = S (outer), col lo+1 = N (inner)
-	for y := lo + 1; y <= hi+1; y++ {
-		road(lo, y, RoadS)
-	}
-	for y := lo + 2; y <= hi; y++ {
-		road(lo+1, y, RoadN)
-	}
-	// Right pair: col hi = S (inner), col hi+1 = N (outer)
-	for y := lo + 2; y <= hi; y++ {
-		road(hi, y, RoadS)
-	}
-	for y := lo + 1; y <= hi+1; y++ {
-		road(hi+1, y, RoadN)
-	}
-	// Corner tiles (diagonal = try one axis, then the other)
-	road(lo, lo, RoadSW)     // outer top-left:  W -> S
-	road(lo+1, lo+1, RoadNE) // inner top-left:  N -> E
-	road(hi+1, lo, RoadNW)   // outer top-right: N -> W
-	road(hi, lo+1, RoadSE)   // inner top-right: E -> S
-	road(lo, hi+1, RoadSE)   // outer bottom-left:  S -> E
-	road(lo+1, hi, RoadNW)   // inner bottom-left:  W -> N
-	road(hi+1, hi+1, RoadNE) // outer bottom-right: E -> N
-	road(hi, hi, RoadSW)     // inner bottom-right: S -> W
 
-	// ── Internal roads (full span; crossings become boxes below) ──
+	// ── River (drawn first so roads crossing it become bridges) ──
+	for y := riverRows[0]; y <= riverRows[1]; y++ {
+		for x := 0; x < size; x++ {
+			tiles[y][x] = Tile{Type: TileWater}
+		}
+	}
+
+	// ── Ring highway: 3 outer lanes one way, 3 inner lanes the other ──
+	for k := 0; k < hwLanes; k++ {
+		loopLane(hwMin+k, size-1-hwMin-k, true)
+	}
+	for k := hwLanes; k < 2*hwLanes; k++ {
+		loopLane(hwMin+k, size-1-hwMin-k, false)
+	}
+
+	// ── City perimeter (2-lane) ──
+	loopLane(cityLo, cityHi, true)
+	loopLane(cityLo+1, cityHi-1, false)
+
+	// ── Internal roads spanning the city ──
 	for _, v := range internal {
-		for y := lo; y <= hi+1; y++ {
+		for y := cityLo; y <= cityHi; y++ {
 			road(v, y, RoadS)
 			road(v+1, y, RoadN)
 		}
 	}
 	for _, h := range internal {
-		for x := lo; x <= hi+1; x++ {
+		for x := cityLo; x <= cityHi; x++ {
 			road(x, h, RoadW)
 			road(x, h+1, RoadE)
 		}
 	}
 
-	// ── Intersection boxes at every road crossing ──
-	origins := make([]cell, 0, 128)
+	// ── Intersection boxes at every city road crossing ──
+	origins := make([]cell, 0, 64)
 	for _, v := range internal {
-		origins = append(origins, cell{v, lo}, cell{v, hi})
+		origins = append(origins, cell{v, cityLo}, cell{v, cityHi - 1})
 		for _, h := range internal {
 			origins = append(origins, cell{v, h})
 		}
 	}
 	for _, h := range internal {
-		origins = append(origins, cell{lo, h}, cell{hi, h})
+		origins = append(origins, cell{cityLo, h}, cell{cityHi - 1, h})
 	}
 
 	grid := Grid{Width: size, Height: size, Tiles: tiles}
@@ -147,24 +160,21 @@ func CityMap() (Grid, []Intersection, []Agent, []Building) {
 		})
 	}
 
-	buildings := placeBuildings(grid, lo, hi, internal)
+	buildings := placeBuildings(grid, append([]int{cityLo}, append(internal, cityHi-1)...))
 
 	return grid, intersections, cityAgents(grid, 150), buildings
 }
 
-// placeBuildings fills city blocks with buildings on a coarse lattice,
-// leaving a one-tile sidewalk gap around every road. Deterministic.
-func placeBuildings(grid Grid, lo, hi int, internal []int) []Building {
+// placeBuildings densely fills city blocks, leaving a one-tile sidewalk gap
+// around every road. Taller toward downtown. Deterministic.
+func placeBuildings(grid Grid, roadCols []int) []Building {
 	rng := rand.New(rand.NewSource(7))
 
-	// Left column of every vertical road pair (perimeter + internal), sorted.
-	roadCols := append([]int{lo}, internal...)
-	roadCols = append(roadCols, hi)
-
-	footprints := [][2]int{{1, 1}, {1, 1}, {1, 1}, {2, 1}, {1, 2}, {2, 2}}
+	// Larger footprints dominate so the skyline reads as a dense city.
+	footprints := [][2]int{{1, 1}, {2, 1}, {1, 2}, {2, 2}, {2, 2}, {2, 1}, {1, 2}}
 	center := float64(grid.Width) / 2
 
-	buildings := make([]Building, 0, 2048)
+	buildings := make([]Building, 0, 4096)
 
 	free := func(x, y, w, d int) bool {
 		for yy := y; yy < y+d; yy++ {
@@ -187,7 +197,7 @@ func placeBuildings(grid Grid, lo, hi int, internal []int) []Building {
 
 			for y := y0; y <= y1; y += 3 {
 				for x := x0; x <= x1; x += 3 {
-					if rng.Float64() < 0.35 {
+					if rng.Float64() < 0.18 {
 						continue
 					}
 					fp := footprints[rng.Intn(len(footprints))]
@@ -200,11 +210,11 @@ func placeBuildings(grid Grid, lo, hi int, internal []int) []Building {
 					dx := (float64(x) - center) / center
 					dy := (float64(y) - center) / center
 					dist := dx*dx + dy*dy // 0 center .. ~1 edge
-					boost := int((1 - dist) * 9)
+					boost := int((1 - dist) * 14)
 					if boost < 0 {
 						boost = 0
 					}
-					floors := 1 + rng.Intn(3)
+					floors := 2 + rng.Intn(4)
 					if boost > 0 {
 						floors += rng.Intn(boost + 1)
 					}

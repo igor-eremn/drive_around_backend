@@ -11,6 +11,10 @@ const emptyAgentVal = 0 // change if your coordMap uses -1 for empty
 // when all four tiles are occupied by circulating cars, so three is safe.
 const maxAgentsInBox = 3
 
+// Chance per tick that a car on a straight lane drifts into an adjacent
+// same-direction lane even when not blocked (keeps multi-lane roads alive).
+const laneChangeChance = 0.04
+
 type Simulation struct {
 	mu            sync.RWMutex
 	grid          Grid
@@ -170,21 +174,143 @@ func (s *Simulation) stepAgent(index int) {
 		return
 	}
 
-	for _, c := range candidateCells(a.X, a.Y, tile.Dir) {
-		if !s.inBounds(c.X, c.Y) {
+	switch tile.Dir {
+	case RoadN, RoadS, RoadE, RoadW:
+		s.stepStraight(index, a, tile.Dir)
+	case RoadNE, RoadNW, RoadSE, RoadSW:
+		s.stepCorner(index, a, tile.Dir)
+	}
+}
+
+func (s *Simulation) stepStraight(index int, a Agent, dir RoadDir) {
+	dx, dy := dirDelta(dir)
+	fx, fy := a.X+dx, a.Y+dy
+
+	// Occasional voluntary lane change (also advances one tile forward).
+	if s.rng.Float64() < laneChangeChance && s.tryLaneChange(index, a, dir, dx, dy) {
+		return
+	}
+
+	if !s.inBounds(fx, fy) {
+		return
+	}
+	target := s.grid.Tiles[fy][fx]
+
+	if target.Type == TileIntersection {
+		s.tryEnterIntersection(index, cell{fx, fy}, dir)
+		return
+	}
+	if target.Type != TileRoad {
+		return
+	}
+	if s.coordMap.Agent[fy][fx] == emptyAgentVal {
+		s.moveTo(index, fx, fy)
+		return
+	}
+	// Blocked: overtake into an adjacent same-direction lane.
+	s.tryLaneChange(index, a, dir, dx, dy)
+}
+
+// tryLaneChange moves diagonally forward into a neighbouring lane that runs
+// the same direction (never across a divider — the target must share the
+// exact lane direction).
+func (s *Simulation) tryLaneChange(index int, a Agent, dir RoadDir, dx, dy int) bool {
+	px, py := dy, dx // perpendicular to the travel direction
+	sides := [2]int{1, -1}
+	if s.rng.Intn(2) == 0 {
+		sides = [2]int{-1, 1}
+	}
+	for _, side := range sides {
+		tx, ty := a.X+dx+px*side, a.Y+dy+py*side
+		if !s.inBounds(tx, ty) {
 			continue
 		}
-		target := s.grid.Tiles[c.Y][c.X]
-
-		if target.Type == TileIntersection {
-			s.tryEnterIntersection(index, c, tile.Dir)
-			return
+		t := s.grid.Tiles[ty][tx]
+		if t.Type != TileRoad || t.Dir != dir {
+			continue
 		}
-		if target.Type == TileRoad && s.coordMap.Agent[c.Y][c.X] == emptyAgentVal {
-			s.moveTo(index, c.X, c.Y)
-			return
+		if s.coordMap.Agent[ty][tx] != emptyAgentVal {
+			continue
 		}
+		s.moveTo(index, tx, ty)
+		return true
 	}
+	return false
+}
+
+// stepCorner resolves diagonal corner tiles. The two exits are the diagonal's
+// components; the preferred one is the *turn* relative to how the car entered
+// (arriving heading W on a SW tile means exit S). Targets must be lanes that
+// run exactly the way we'd move, which structurally prevents ever crossing
+// into an opposite-direction lane.
+func (s *Simulation) stepCorner(index int, a Agent, dir RoadDir) {
+	compA, compB := diagonalComponents(dir)
+
+	first, second := compA, compB
+	if arrival, ok := arrivalDir(a.X-a.PrevX, a.Y-a.PrevY); ok && arrival == compA {
+		first, second = compB, compA
+	}
+
+	for _, d := range [2]RoadDir{first, second} {
+		dx, dy := dirDelta(d)
+		nx, ny := a.X+dx, a.Y+dy
+		if !s.inBounds(nx, ny) {
+			continue
+		}
+		t := s.grid.Tiles[ny][nx]
+		if t.Type != TileRoad || t.Dir != d {
+			continue
+		}
+		if s.coordMap.Agent[ny][nx] != emptyAgentVal {
+			continue
+		}
+		s.moveTo(index, nx, ny)
+		return
+	}
+}
+
+func dirDelta(dir RoadDir) (int, int) {
+	switch dir {
+	case RoadN:
+		return 0, -1
+	case RoadS:
+		return 0, 1
+	case RoadE:
+		return 1, 0
+	case RoadW:
+		return -1, 0
+	}
+	return 0, 0
+}
+
+// diagonalComponents returns the two cardinal flows a corner tile carries,
+// in the legacy priority order (used when the arrival direction is unknown).
+func diagonalComponents(dir RoadDir) (RoadDir, RoadDir) {
+	switch dir {
+	case RoadNE:
+		return RoadE, RoadN
+	case RoadNW:
+		return RoadN, RoadW
+	case RoadSE:
+		return RoadS, RoadE
+	case RoadSW:
+		return RoadW, RoadS
+	}
+	return RoadNone, RoadNone
+}
+
+func arrivalDir(dx, dy int) (RoadDir, bool) {
+	switch {
+	case dx == 1 && dy == 0:
+		return RoadE, true
+	case dx == -1 && dy == 0:
+		return RoadW, true
+	case dx == 0 && dy == 1:
+		return RoadS, true
+	case dx == 0 && dy == -1:
+		return RoadN, true
+	}
+	return RoadNone, false
 }
 
 // tryEnterIntersection moves the agent onto the box entry tile if the light
@@ -246,31 +372,6 @@ func (s *Simulation) moveTo(index int, x, y int) {
 	a.PrevX, a.PrevY = a.X, a.Y
 	a.X, a.Y = x, y
 	s.agents[index] = a
-}
-
-// candidateCells lists target cells for a tile direction, in priority order.
-// Diagonals are corner tiles: try one axis, then the other. The order is
-// chosen so cars never cross into the adjacent opposite lane.
-func candidateCells(x, y int, dir RoadDir) []cell {
-	switch dir {
-	case RoadN:
-		return []cell{{x, y - 1}}
-	case RoadS:
-		return []cell{{x, y + 1}}
-	case RoadE:
-		return []cell{{x + 1, y}}
-	case RoadW:
-		return []cell{{x - 1, y}}
-	case RoadNE:
-		return []cell{{x + 1, y}, {x, y - 1}}
-	case RoadNW:
-		return []cell{{x, y - 1}, {x - 1, y}}
-	case RoadSE:
-		return []cell{{x, y + 1}, {x + 1, y}}
-	case RoadSW:
-		return []cell{{x - 1, y}, {x, y + 1}}
-	}
-	return nil
 }
 
 func (s *Simulation) inBounds(x, y int) bool {

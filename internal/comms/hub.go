@@ -10,11 +10,14 @@ const (
 	TileHouse        TileType = "house"
 	TileEmpty        TileType = "empty"
 	TileIntersection TileType = "intersection"
+	TileWater        TileType = "water"
 )
 
 type Tile struct {
 	Type TileType `json:"type"`
 	Dir  RoadDir  `json:"dir,omitempty"`
+	// Bridge marks a road tile that crosses water (rendered with railings).
+	Bridge bool `json:"bridge,omitempty"`
 }
 
 type RoadDir string
