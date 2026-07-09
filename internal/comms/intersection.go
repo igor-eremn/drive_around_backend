@@ -1,7 +1,5 @@
 package comms
 
-import "math/rand"
-
 // An intersection is a 2x2 box of tiles where two 2-lane roads cross.
 //
 // Lane convention (matches the map builder):
@@ -27,8 +25,8 @@ func (it Intersection) Lighted() bool {
 }
 
 type cell struct {
-	X int
-	Y int
+	X int `json:"x"`
+	Y int `json:"y"`
 }
 
 // LightState is the wire format for one traffic light.
@@ -135,42 +133,4 @@ func oppositeDir(dir RoadDir) RoadDir {
 		return RoadE
 	}
 	return RoadNone
-}
-
-// planRoute picks a random legal exit arm for a car entering while heading
-// `dir` and returns the full cell sequence: box tiles in circulation order,
-// ending with the first road cell past the box.
-func planRoute(it Intersection, dir RoadDir, rng *rand.Rand) ([]cell, bool) {
-	entryIdx, ok := entryRingIndex(dir)
-	if !ok {
-		return nil, false
-	}
-
-	// Candidate exits in a stable order (map iteration is randomized in Go),
-	// excluding the arm the car came from — no U-turns.
-	originArm := oppositeDir(dir)
-	ordered := make([]RoadDir, 0, 3)
-	for _, arm := range []RoadDir{RoadN, RoadE, RoadS, RoadW} {
-		if it.Arms[arm] && arm != originArm {
-			ordered = append(ordered, arm)
-		}
-	}
-	if len(ordered) == 0 {
-		return nil, false
-	}
-	exit := ordered[rng.Intn(len(ordered))]
-
-	exitIdx, exitCell, ok := exitRingIndex(it, exit)
-	if !ok {
-		return nil, false
-	}
-
-	ring := it.ring()
-	route := []cell{ring[entryIdx]}
-	for idx := entryIdx; idx != exitIdx; {
-		idx = (idx + 1) % 4
-		route = append(route, ring[idx])
-	}
-	route = append(route, exitCell)
-	return route, true
 }

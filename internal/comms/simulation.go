@@ -11,12 +11,21 @@ const emptyAgentVal = 0 // change if your coordMap uses -1 for empty
 // when all four tiles are occupied by circulating cars, so three is safe.
 const maxAgentsInBox = 3
 
-// Chance that a car on a ramp-fork tile actually takes the ramp.
-const rampTakeChance = 0.35
+// How long a car dwells at a parking spot before picking its next trip, in
+// ticks. At the default 2 Hz that's ~3-8s ("a couple of seconds"); it scales
+// with tick rate like everything else in the simulation.
+const (
+	parkDwellMin  = 6
+	parkDwellSpan = 10
+)
 
-// Chance per tick that an unobstructed car merges back toward the right
-// lane (keep-right discipline; overtaking happens on the left when blocked).
-const keepRightChance = 0.15
+// RouteUpdate is the wire format for a freshly planned trip, broadcast only
+// when an agent starts a new trip (not every tick) so the frontend can draw
+// its route line without per-tick bandwidth cost.
+type RouteUpdate struct {
+	ID    string `json:"id"`
+	Cells []cell `json:"cells"`
+}
 
 type Simulation struct {
 	mu            sync.RWMutex
@@ -25,6 +34,8 @@ type Simulation struct {
 	intersections []Intersection
 	interIndex    map[cell]int // box tile -> index into intersections
 	buildings     []Building   // static; served to clients on request
+	parkingSpots  []cell       // every parking spot cell; trip destinations are drawn from here
+	graph         *RoadGraph
 	coordMap      CoordMap
 	tick          uint64
 	paused        bool
@@ -37,7 +48,7 @@ type initialSnapshot struct {
 	agents []Agent
 }
 
-func NewSimulation(grid Grid, agents []Agent, intersections []Intersection, buildings []Building) *Simulation {
+func NewSimulation(grid Grid, agents []Agent, intersections []Intersection, buildings []Building, parkingSpots []cell) *Simulation {
 	gridCopy := cloneGrid(grid)
 	agentsCopy := cloneAgents(agents)
 
@@ -54,6 +65,8 @@ func NewSimulation(grid Grid, agents []Agent, intersections []Intersection, buil
 		intersections: intersections,
 		interIndex:    interIndex,
 		buildings:     buildings,
+		parkingSpots:  parkingSpots,
+		graph:         BuildRoadGraph(gridCopy, intersections),
 		coordMap:      BuildCoordMap(gridCopy, agentsCopy),
 		rng:           rand.New(rand.NewSource(1)),
 		initial: initialSnapshot{
@@ -72,6 +85,24 @@ func (s *Simulation) Snapshot() (Grid, []Agent, CoordMap) {
 // Buildings returns the static building list (never mutated after init).
 func (s *Simulation) Buildings() []Building {
 	return s.buildings
+}
+
+// RoutesSnapshot returns the current planned path for every driving agent —
+// sent once to a newly connected client so it can render route lines for
+// trips already in progress.
+func (s *Simulation) RoutesSnapshot() []RouteUpdate {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	updates := make([]RouteUpdate, 0, len(s.agents))
+	for _, a := range s.agents {
+		if a.State != AgentDriving || len(a.Path) == 0 {
+			continue
+		}
+		full := append([]cell{{a.X, a.Y}}, a.Path...)
+		updates = append(updates, RouteUpdate{ID: a.ID, Cells: full})
+	}
+	return updates
 }
 
 // LightsSnapshot returns the current state of every traffic light.
@@ -136,231 +167,135 @@ func (s *Simulation) Restart() (uint64, []Agent, CoordMap) {
 	return s.tick, cloneAgents(s.agents), cloneCoordMap(s.coordMap)
 }
 
-func (s *Simulation) Step() (uint64, []Agent, []LightState) {
+// Step advances the simulation one tick: parked cars count down their dwell
+// timer (and start a new trip via A* once it expires), driving cars advance
+// along their precomputed path. It returns any trips that were freshly
+// planned this tick, for the sparse route-line broadcast.
+func (s *Simulation) Step() (uint64, []Agent, []LightState, []RouteUpdate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.paused {
-		return s.tick, cloneAgents(s.agents), s.lightsLocked()
+		return s.tick, cloneAgents(s.agents), s.lightsLocked(), nil
 	}
 
-	// The occupancy map is maintained incrementally by moveTo — rebuilding
-	// and cloning the full 200x200 grid every tick was pure GC pressure.
+	var routeUpdates []RouteUpdate
+
 	for i := range s.agents {
+		if s.agents[i].State != AgentDriving {
+			s.tickParking(i, &routeUpdates)
+			continue
+		}
 		s.stepAgent(i)
 	}
 
 	s.tick++
-	return s.tick, cloneAgents(s.agents), s.lightsLocked()
+	return s.tick, cloneAgents(s.agents), s.lightsLocked(), routeUpdates
 }
 
+func (s *Simulation) tickParking(index int, routeUpdates *[]RouteUpdate) {
+	s.agents[index].ParkTicksLeft--
+	if s.agents[index].ParkTicksLeft > 0 {
+		total := s.agents[index].ParkTotalTicks
+		if total > 0 {
+			s.agents[index].ParkProgress = 1 - float64(s.agents[index].ParkTicksLeft)/float64(total)
+		}
+		return
+	}
+
+	if path, ok := s.startNewTrip(index); ok {
+		*routeUpdates = append(*routeUpdates, RouteUpdate{ID: s.agents[index].ID, Cells: path})
+	}
+}
+
+// startNewTrip picks a random parking spot (other than the current one),
+// routes to it with A*, and switches the agent to AgentDriving. If no route
+// is found (shouldn't happen on a connected graph) the car waits one tick
+// and retries rather than busy-looping within this call.
+func (s *Simulation) startNewTrip(index int) ([]cell, bool) {
+	a := s.agents[index]
+	origin := cell{a.X, a.Y}
+
+	for attempt := 0; attempt < 6; attempt++ {
+		dest := s.parkingSpots[s.rng.Intn(len(s.parkingSpots))]
+		if dest == origin {
+			continue
+		}
+		path, ok := s.graph.AStar(origin, dest)
+		if !ok || len(path) < 2 {
+			continue
+		}
+		s.agents[index].Path = path[1:]
+		s.agents[index].State = AgentDriving
+		s.agents[index].ParkProgress = 0
+		s.agents[index].ParkTicksLeft = 0
+		s.agents[index].ParkTotalTicks = 0
+		return path, true
+	}
+
+	s.agents[index].ParkTicksLeft = 1
+	return nil, false
+}
+
+// stepAgent advances a driving agent one tile, plus a second tile if it's a
+// fast car currently on a highway tile (arrival at the destination, which
+// switches state to AgentParking, naturally stops the second step).
 func (s *Simulation) stepAgent(index int) {
 	if !s.stepAgentOnce(index) {
 		return
 	}
-	// Fast cars take a second step per tick while on highway tiles.
 	a := s.agents[index]
-	if a.Speed >= 2 && len(a.Route) == 0 && s.inBounds(a.X, a.Y) && s.grid.Tiles[a.Y][a.X].Highway {
+	if a.State == AgentDriving && a.Speed >= 2 && s.inBounds(a.X, a.Y) && s.grid.Tiles[a.Y][a.X].Highway {
 		s.stepAgentOnce(index)
 	}
 }
 
+// stepAgentOnce advances one tile along the agent's precomputed Path. Since
+// the path was already validated as a legal sequence of moves by the graph,
+// the only runtime checks are dynamic: traffic lights and occupancy (both on
+// fresh intersection-box entry) and whether the target cell is free.
 func (s *Simulation) stepAgentOnce(index int) bool {
 	a := s.agents[index]
-
-	if !s.inBounds(a.X, a.Y) {
+	if a.State != AgentDriving || len(a.Path) == 0 || !s.inBounds(a.X, a.Y) {
 		return false
 	}
 
-	// Mid-intersection: follow the planned route, queueing if blocked.
-	if len(a.Route) > 0 {
-		next := a.Route[0]
-		if !s.cellFree(next.X, next.Y) {
+	next := a.Path[0]
+	curType := s.grid.Tiles[a.Y][a.X].Type
+	nextType := s.grid.Tiles[next.Y][next.X].Type
+
+	if nextType == TileIntersection && curType != TileIntersection {
+		if !s.canEnterIntersection(a, next) {
 			return false
 		}
-		s.moveTo(index, next.X, next.Y)
-		s.agents[index].Route = a.Route[1:]
-		return true
 	}
 
-	tile := s.grid.Tiles[a.Y][a.X]
-	if tile.Type != TileRoad {
+	if !s.cellFree(next.X, next.Y) {
 		return false
 	}
 
-	switch tile.Dir {
-	case RoadN, RoadS, RoadE, RoadW:
-		return s.stepStraight(index, a, tile)
-	case RoadNE, RoadNW, RoadSE, RoadSW:
-		return s.stepCorner(index, a, tile.Dir)
-	}
-	return false
-}
+	s.moveTo(index, next.X, next.Y)
+	remaining := a.Path[1:]
+	s.agents[index].Path = remaining
 
-func (s *Simulation) stepStraight(index int, a Agent, tile Tile) bool {
-	dir := tile.Dir
-	dx, dy := dirDelta(dir)
-	fx, fy := a.X+dx, a.Y+dy
-
-	// Ramp fork: some cars leave their lane toward the ramp direction
-	// (highway exits and entries).
-	if tile.Ramp != RoadNone && s.rng.Float64() < rampTakeChance {
-		rdx, rdy := dirDelta(tile.Ramp)
-		rx, ry := a.X+rdx, a.Y+rdy
-		if s.inBounds(rx, ry) {
-			t := s.grid.Tiles[ry][rx]
-			if t.Type == TileRoad && dirMatches(t.Dir, tile.Ramp) && s.coordMap.Agent[ry][rx] == emptyAgentVal {
-				s.moveTo(index, rx, ry)
-				return true
-			}
-		}
+	if len(remaining) == 0 {
+		ticks := parkDwellMin + s.rng.Intn(parkDwellSpan)
+		s.agents[index].State = AgentParking
+		s.agents[index].ParkTicksLeft = ticks
+		s.agents[index].ParkTotalTicks = ticks
+		s.agents[index].ParkProgress = 0
 	}
-
-	if !s.inBounds(fx, fy) {
-		return false
-	}
-	target := s.grid.Tiles[fy][fx]
-
-	if target.Type == TileIntersection {
-		return s.tryEnterIntersection(index, cell{fx, fy}, dir)
-	}
-	if target.Type != TileRoad {
-		return false
-	}
-
-	if s.coordMap.Agent[fy][fx] == emptyAgentVal {
-		// Keep-right discipline: unobstructed cars occasionally merge back
-		// toward the right lane, freeing the left lane for overtaking.
-		if s.rng.Float64() < keepRightChance {
-			rx, ry := -dy, dx // driver's right
-			if s.tryMerge(index, a, dir, a.X+dx+rx, a.Y+dy+ry) {
-				return true
-			}
-		}
-		s.moveTo(index, fx, fy)
-		return true
-	}
-
-	// Blocked: overtake on the left first, then the right.
-	lx, ly := dy, -dx // driver's left
-	if s.tryMerge(index, a, dir, a.X+dx+lx, a.Y+dy+ly) {
-		return true
-	}
-	return s.tryMerge(index, a, dir, a.X+dx-lx, a.Y+dy-ly)
-}
-
-// tryMerge moves diagonally forward into a neighbouring lane that runs the
-// same direction (never across a divider — the target must share the exact
-// lane direction).
-func (s *Simulation) tryMerge(index int, a Agent, dir RoadDir, tx, ty int) bool {
-	if !s.inBounds(tx, ty) {
-		return false
-	}
-	t := s.grid.Tiles[ty][tx]
-	if t.Type != TileRoad || t.Dir != dir {
-		return false
-	}
-	if s.coordMap.Agent[ty][tx] != emptyAgentVal {
-		return false
-	}
-	s.moveTo(index, tx, ty)
 	return true
 }
 
-// stepCorner resolves diagonal corner tiles. The two exits are the diagonal's
-// components; the preferred one is the *turn* relative to how the car entered
-// (arriving heading W on a SW tile means exit S). Targets must be lanes that
-// run exactly the way we'd move, which structurally prevents ever crossing
-// into an opposite-direction lane.
-func (s *Simulation) stepCorner(index int, a Agent, dir RoadDir) bool {
-	compA, compB := diagonalComponents(dir)
-
-	first, second := compA, compB
-	if arrival, ok := arrivalDir(a.X-a.PrevX, a.Y-a.PrevY); ok && arrival == compA {
-		first, second = compB, compA
-	}
-
-	for _, d := range [2]RoadDir{first, second} {
-		dx, dy := dirDelta(d)
-		nx, ny := a.X+dx, a.Y+dy
-		if !s.inBounds(nx, ny) {
-			continue
-		}
-		t := s.grid.Tiles[ny][nx]
-		if t.Type != TileRoad || !dirMatches(t.Dir, d) {
-			continue
-		}
-		if s.coordMap.Agent[ny][nx] != emptyAgentVal {
-			continue
-		}
-		s.moveTo(index, nx, ny)
-		return true
-	}
-	return false
-}
-
-// dirMatches reports whether a tile carries flow along cardinal d — either
-// exactly (straight lane) or as one component of a corner tile. This is what
-// lets corner tiles chain into diagonal ramp staircases.
-func dirMatches(tileDir, d RoadDir) bool {
-	if d == RoadNone {
+// canEnterIntersection applies the light phase, box occupancy cap, and
+// left-turn yield rules at the moment a driving agent is about to cross from
+// a normal tile onto the box's ring.
+func (s *Simulation) canEnterIntersection(a Agent, entry cell) bool {
+	heading, ok := arrivalDir(entry.X-a.X, entry.Y-a.Y)
+	if !ok {
 		return false
 	}
-	if tileDir == d {
-		return true
-	}
-	a, b := diagonalComponents(tileDir)
-	return a == d || b == d
-}
-
-func dirDelta(dir RoadDir) (int, int) {
-	switch dir {
-	case RoadN:
-		return 0, -1
-	case RoadS:
-		return 0, 1
-	case RoadE:
-		return 1, 0
-	case RoadW:
-		return -1, 0
-	}
-	return 0, 0
-}
-
-// diagonalComponents returns the two cardinal flows a corner tile carries,
-// in the legacy priority order (used when the arrival direction is unknown).
-func diagonalComponents(dir RoadDir) (RoadDir, RoadDir) {
-	switch dir {
-	case RoadNE:
-		return RoadE, RoadN
-	case RoadNW:
-		return RoadN, RoadW
-	case RoadSE:
-		return RoadS, RoadE
-	case RoadSW:
-		return RoadW, RoadS
-	}
-	return RoadNone, RoadNone
-}
-
-func arrivalDir(dx, dy int) (RoadDir, bool) {
-	switch {
-	case dx == 1 && dy == 0:
-		return RoadE, true
-	case dx == -1 && dy == 0:
-		return RoadW, true
-	case dx == 0 && dy == 1:
-		return RoadS, true
-	case dx == 0 && dy == -1:
-		return RoadN, true
-	}
-	return RoadNone, false
-}
-
-// tryEnterIntersection moves the agent onto the box entry tile if the light
-// is green for its approach, the box has room, the entry tile is free, and —
-// for left turns — there is a gap in oncoming traffic.
-func (s *Simulation) tryEnterIntersection(index int, entry cell, heading RoadDir) bool {
 	interIdx, ok := s.interIndex[entry]
 	if !ok {
 		return false
@@ -373,25 +308,23 @@ func (s *Simulation) tryEnterIntersection(index int, entry cell, heading RoadDir
 	if s.boxOccupancy(it) >= maxAgentsInBox {
 		return false
 	}
-
-	route, ok := planRoute(it, heading, s.rng)
-	if !ok {
+	// A left turn crosses the oncoming flow: the path spends all 3 ring
+	// hops in the box before exiting. Straight-through/right-turn traffic
+	// has priority; the left-turner waits for a gap.
+	if boxSpan(s.grid, a.Path) == 3 && s.oncomingApproaching(it, heading) {
 		return false
 	}
-	// A left turn crosses the oncoming flow: 3 box cells + the exit cell.
-	// Straight-through traffic has priority — the left-turner waits for a
-	// gap (and may re-plan a different exit next tick).
-	if len(route) == 4 && s.oncomingApproaching(it, heading) {
-		return false
-	}
-	first := route[0]
-	if !s.cellFree(first.X, first.Y) {
-		return false
-	}
-
-	s.moveTo(index, first.X, first.Y)
-	s.agents[index].Route = route[1:]
 	return true
+}
+
+// boxSpan counts how many consecutive cells at the front of path are inside
+// an intersection box (used to detect a left turn — see canEnterIntersection).
+func boxSpan(grid Grid, path []cell) int {
+	n := 0
+	for n < len(path) && grid.Tiles[path[n].Y][path[n].X].Type == TileIntersection {
+		n++
+	}
+	return n
 }
 
 // oncomingApproaching reports whether a car is at or just before the
@@ -428,14 +361,14 @@ func (s *Simulation) boxOccupancy(it Intersection) int {
 	return count
 }
 
-// cellFree reports whether a cell is drivable (road or intersection) and
-// unoccupied.
+// cellFree reports whether a cell is drivable (road, intersection, or
+// parking) and unoccupied.
 func (s *Simulation) cellFree(x, y int) bool {
 	if !s.inBounds(x, y) {
 		return false
 	}
 	t := s.grid.Tiles[y][x].Type
-	if t != TileRoad && t != TileIntersection {
+	if t != TileRoad && t != TileIntersection && t != TileParking {
 		return false
 	}
 	return s.coordMap.Agent[y][x] == emptyAgentVal
@@ -452,6 +385,65 @@ func (s *Simulation) moveTo(index int, x, y int) {
 
 func (s *Simulation) inBounds(x, y int) bool {
 	return x >= 0 && y >= 0 && x < s.grid.Width && y < s.grid.Height
+}
+
+func dirDelta(dir RoadDir) (int, int) {
+	switch dir {
+	case RoadN:
+		return 0, -1
+	case RoadS:
+		return 0, 1
+	case RoadE:
+		return 1, 0
+	case RoadW:
+		return -1, 0
+	}
+	return 0, 0
+}
+
+// diagonalComponents returns the two cardinal flows a corner tile carries.
+// Which one is arrival vs exit depends on where the corner sits in the map
+// (see graph.go's resolveCornerExits), not on the Dir value alone.
+func diagonalComponents(dir RoadDir) (RoadDir, RoadDir) {
+	switch dir {
+	case RoadNE:
+		return RoadE, RoadN
+	case RoadNW:
+		return RoadN, RoadW
+	case RoadSE:
+		return RoadS, RoadE
+	case RoadSW:
+		return RoadW, RoadS
+	}
+	return RoadNone, RoadNone
+}
+
+// dirMatches reports whether a tile carries flow along cardinal d — either
+// exactly (straight lane) or as one component of a corner tile. This is what
+// lets corner tiles chain into diagonal ramp staircases.
+func dirMatches(tileDir, d RoadDir) bool {
+	if d == RoadNone {
+		return false
+	}
+	if tileDir == d {
+		return true
+	}
+	a, b := diagonalComponents(tileDir)
+	return a == d || b == d
+}
+
+func arrivalDir(dx, dy int) (RoadDir, bool) {
+	switch {
+	case dx == 1 && dy == 0:
+		return RoadE, true
+	case dx == -1 && dy == 0:
+		return RoadW, true
+	case dx == 0 && dy == 1:
+		return RoadS, true
+	case dx == 0 && dy == -1:
+		return RoadN, true
+	}
+	return RoadNone, false
 }
 
 func cloneGrid(grid Grid) Grid {

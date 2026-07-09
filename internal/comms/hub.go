@@ -11,6 +11,7 @@ const (
 	TileEmpty        TileType = "empty"
 	TileIntersection TileType = "intersection"
 	TileWater        TileType = "water"
+	TileParking      TileType = "parking"
 )
 
 type Tile struct {
@@ -45,6 +46,14 @@ type Grid struct {
 	Tiles  [][]Tile `json:"tiles"`
 }
 
+// AgentState is a car's place in the drive/park trip cycle.
+type AgentState string
+
+const (
+	AgentDriving AgentState = "driving"
+	AgentParking AgentState = "parking"
+)
+
 type Agent struct {
 	ID string `json:"id"`
 	X  int    `json:"x"`
@@ -52,11 +61,19 @@ type Agent struct {
 	// Tiles per tick on highway tiles (1 = normal, 2 = fast).
 	Speed int `json:"speed,omitempty"`
 
+	State AgentState `json:"state,omitempty"`
+	// 0..1 while State == AgentParking; omitted while driving.
+	ParkProgress float64 `json:"parkProgress,omitempty"`
+
 	PrevX int `json:"-"`
 	PrevY int `json:"-"`
 
-	// Remaining planned cells while crossing an intersection box.
-	Route []cell `json:"-"`
+	// Remaining fine-grained cell path to the current destination
+	// (a parking spot). Computed once per trip by A*.
+	Path []cell `json:"-"`
+
+	ParkTicksLeft  int `json:"-"`
+	ParkTotalTicks int `json:"-"`
 }
 
 type Envelope struct {

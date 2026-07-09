@@ -80,8 +80,9 @@ func StartTicker(hub *Hub, sim *Simulation, controller *TickController) {
 			var tick uint64
 			var agents []Agent
 			var lights []LightState
+			var routes []RouteUpdate
 			if sim != nil {
-				tick, agents, lights = sim.Step()
+				tick, agents, lights, routes = sim.Step()
 			}
 			if err := hub.BroadcastJSON("server.tick", TickPayload{
 				Tick:       tick,
@@ -99,6 +100,13 @@ func StartTicker(hub *Hub, sim *Simulation, controller *TickController) {
 				// not consume it (coordmap.init is still served on request).
 				if err := hub.BroadcastJSON("lights.update", lights); err != nil {
 					log.Printf("failed to broadcast lights.update: %v", err)
+				}
+				// Sparse: only non-empty when an agent started a new trip
+				// this tick, so this is cheap even at high tick rates.
+				if len(routes) > 0 {
+					if err := hub.BroadcastJSON("agent.route.update", routes); err != nil {
+						log.Printf("failed to broadcast agent.route.update: %v", err)
+					}
 				}
 			}
 		}

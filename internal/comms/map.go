@@ -33,7 +33,7 @@ type Building struct {
 //
 //	horizontal pair: top row = W, bottom row = E
 //	vertical pair:   left col = S, right col = N
-func CityMap() (Grid, []Intersection, []Agent, []Building) {
+func CityMap() (Grid, []Intersection, []Agent, []Building, []cell) {
 	const size = 200
 	const hwMin, hwLanes = 1, 4      // one-way highway rings 1..4
 	const cityLo = 12                // city perimeter outer ring
@@ -233,22 +233,80 @@ func CityMap() (Grid, []Intersection, []Agent, []Building) {
 		})
 	}
 
-	buildings := placeBuildings(grid, append([]int{cityLo}, append(internal, cityHi-1)...))
+	buildings, parking := placeBlocks(grid, append([]int{cityLo}, append(internal, cityHi-1)...))
 
-	return grid, intersections, cityAgents(grid, 150), buildings
+	return grid, intersections, cityAgents(parking, 150), buildings, parking
 }
 
-// placeBuildings densely fills city blocks, leaving a one-tile sidewalk gap
-// around every road. Taller toward downtown. Deterministic.
-func placeBuildings(grid Grid, roadCols []int) []Building {
+// placeBlocks densely fills every city block with buildings and parking, so
+// there's no leftover empty space between road and building: a one-tile-deep
+// parking ring hugs two opposite edges of each block (alternating N/S vs E/W
+// per block for variety, like real curbside/lot parking fronting the
+// street), and buildings fill the remaining interior. Deterministic.
+func placeBlocks(grid Grid, roadCols []int) ([]Building, []cell) {
 	rng := rand.New(rand.NewSource(7))
+
+	buildings := make([]Building, 0, 4096)
+	spots := make([]cell, 0, 8192)
+
+	for bi := 0; bi < len(roadCols)-1; bi++ {
+		for bj := 0; bj < len(roadCols)-1; bj++ {
+			// Block interior, directly against the road (no dead margin).
+			x0 := roadCols[bi] + 2
+			x1 := roadCols[bi+1] - 1
+			y0 := roadCols[bj] + 2
+			y1 := roadCols[bj+1] - 1
+			if x1 < x0 || y1 < y0 {
+				continue
+			}
+
+			parkNS := (bi+bj)%2 == 0
+			bx0, by0, bx1, by1 := x0, y0, x1, y1
+
+			if parkNS {
+				for x := x0; x <= x1; x++ {
+					spots = append(spots, markParkingSpot(grid, x, y0, RoadN))
+					spots = append(spots, markParkingSpot(grid, x, y1, RoadS))
+				}
+				by0, by1 = y0+1, y1-1
+			} else {
+				for y := y0; y <= y1; y++ {
+					spots = append(spots, markParkingSpot(grid, x0, y, RoadW))
+					spots = append(spots, markParkingSpot(grid, x1, y, RoadE))
+				}
+				bx0, bx1 = x0+1, x1-1
+			}
+
+			buildings = append(buildings, placeBuildingsIn(grid, bx0, by0, bx1, by1, rng)...)
+		}
+	}
+
+	return buildings, spots
+}
+
+// markParkingSpot turns an empty tile into a parking spot whose Dir points
+// back out toward the adjacent road tile at (x,y) offset by dir's inverse —
+// i.e. `dir` is the direction OUT of the spot, which is also the direction
+// FROM the road TO the spot, matching how the road tile sits just outside
+// the block interior.
+func markParkingSpot(grid Grid, x, y int, dir RoadDir) cell {
+	grid.Tiles[y][x] = Tile{Type: TileParking, Dir: dir}
+	return cell{x, y}
+}
+
+// placeBuildingsIn fills an interior rectangle with wide-footprint
+// buildings, taller toward downtown (map center).
+func placeBuildingsIn(grid Grid, x0, y0, x1, y1 int, rng *rand.Rand) []Building {
+	if x1 < x0 || y1 < y0 {
+		return nil
+	}
 
 	// Wide footprints dominate so blocks read as solid city fabric with
 	// narrow alleys instead of scattered towers on empty lots.
 	footprints := [][2]int{{2, 2}, {2, 2}, {2, 2}, {3, 2}, {2, 3}, {3, 3}, {3, 3}, {2, 1}, {1, 2}}
 	center := float64(grid.Width) / 2
 
-	buildings := make([]Building, 0, 4096)
+	buildings := make([]Building, 0, 32)
 
 	free := func(x, y, w, d int) bool {
 		for yy := y; yy < y+d; yy++ {
@@ -261,53 +319,43 @@ func placeBuildings(grid Grid, roadCols []int) []Building {
 		return true
 	}
 
-	for bi := 0; bi < len(roadCols)-1; bi++ {
-		for bj := 0; bj < len(roadCols)-1; bj++ {
-			// Block interior between road pairs, shrunk by one tile of sidewalk.
-			x0 := roadCols[bi] + 3
-			x1 := roadCols[bi+1] - 2
-			y0 := roadCols[bj] + 3
-			y1 := roadCols[bj+1] - 2
+	for y := y0; y <= y1; y += 4 {
+		for x := x0; x <= x1; x += 4 {
+			if rng.Float64() < 0.08 {
+				continue
+			}
+			fp := footprints[rng.Intn(len(footprints))]
+			w, d := fp[0], fp[1]
+			if x+w-1 > x1 || y+d-1 > y1 || !free(x, y, w, d) {
+				continue
+			}
 
-			for y := y0; y <= y1; y += 4 {
-				for x := x0; x <= x1; x += 4 {
-					if rng.Float64() < 0.08 {
-						continue
-					}
-					fp := footprints[rng.Intn(len(footprints))]
-					w, d := fp[0], fp[1]
-					if x+w-1 > x1 || y+d-1 > y1 || !free(x, y, w, d) {
-						continue
-					}
+			// Taller toward downtown (map center).
+			dx := (float64(x) - center) / center
+			dy := (float64(y) - center) / center
+			dist := dx*dx + dy*dy // 0 center .. ~1 edge
+			boost := int((1 - dist) * 14)
+			if boost < 0 {
+				boost = 0
+			}
+			floors := 2 + rng.Intn(4)
+			if boost > 0 {
+				floors += rng.Intn(boost + 1)
+			}
 
-					// Taller toward downtown (map center).
-					dx := (float64(x) - center) / center
-					dy := (float64(y) - center) / center
-					dist := dx*dx + dy*dy // 0 center .. ~1 edge
-					boost := int((1 - dist) * 14)
-					if boost < 0 {
-						boost = 0
-					}
-					floors := 2 + rng.Intn(4)
-					if boost > 0 {
-						floors += rng.Intn(boost + 1)
-					}
-
-					for yy := y; yy < y+d; yy++ {
-						for xx := x; xx < x+w; xx++ {
-							grid.Tiles[yy][xx] = Tile{Type: TileHouse}
-						}
-					}
-					buildings = append(buildings, Building{
-						X:      x,
-						Y:      y,
-						W:      w,
-						D:      d,
-						Floors: floors,
-						Kind:   rng.Intn(3),
-					})
+			for yy := y; yy < y+d; yy++ {
+				for xx := x; xx < x+w; xx++ {
+					grid.Tiles[yy][xx] = Tile{Type: TileHouse}
 				}
 			}
+			buildings = append(buildings, Building{
+				X:      x,
+				Y:      y,
+				W:      w,
+				D:      d,
+				Floors: floors,
+				Kind:   rng.Intn(3),
+			})
 		}
 	}
 
@@ -321,42 +369,41 @@ func isRoadTile(grid Grid, x, y int) bool {
 	return grid.Tiles[y][x].Type == TileRoad
 }
 
-// cityAgents spreads roughly `count` agents evenly over straight lane tiles.
-func cityAgents(grid Grid, count int) []Agent {
-	candidates := make([]cell, 0, 512)
-	for y := 0; y < grid.Height; y++ {
-		for x := 0; x < grid.Width; x++ {
-			t := grid.Tiles[y][x]
-			if t.Type != TileRoad {
-				continue
-			}
-			switch t.Dir {
-			case RoadN, RoadS, RoadE, RoadW:
-				candidates = append(candidates, cell{x, y})
-			}
-		}
-	}
-	if len(candidates) == 0 || count <= 0 {
+// cityAgents spawns `count` agents parked at distinct, evenly spread spots.
+// Dwell timers are staggered (short random head start) so cars pull out
+// gradually instead of all launching on the very first tick.
+func cityAgents(spots []cell, count int) []Agent {
+	if len(spots) == 0 || count <= 0 {
 		return nil
 	}
+	if count > len(spots) {
+		count = len(spots)
+	}
 
-	step := len(candidates) / count
+	step := len(spots) / count
 	if step < 1 {
 		step = 1
 	}
 
+	rng := rand.New(rand.NewSource(11))
 	agents := make([]Agent, 0, count)
-	for i := 0; i < len(candidates) && len(agents) < count; i += step {
-		c := candidates[i]
+	for i := 0; i < len(spots) && len(agents) < count; i += step {
+		c := spots[i]
 		speed := 1
 		if len(agents)%3 == 0 {
 			speed = 2 // every third car is a fast one (double-steps on highway)
 		}
+		// Short, staggered head start so cars pull out gradually instead of
+		// all launching on the very first tick.
+		ticks := 1 + rng.Intn(parkDwellSpan)
 		agents = append(agents, Agent{
-			ID:    "agent-" + strconv.Itoa(len(agents)+1),
-			X:     c.X,
-			Y:     c.Y,
-			Speed: speed,
+			ID:             "agent-" + strconv.Itoa(len(agents)+1),
+			X:              c.X,
+			Y:              c.Y,
+			Speed:          speed,
+			State:          AgentParking,
+			ParkTicksLeft:  ticks,
+			ParkTotalTicks: ticks,
 		})
 	}
 	return agents

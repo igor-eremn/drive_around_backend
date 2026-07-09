@@ -2,8 +2,27 @@ package comms
 
 import "testing"
 
+func nearestSpot(spots []cell, x, y int) cell {
+	best := spots[0]
+	bestDist := 1 << 30
+	for _, c := range spots {
+		dx, dy := c.X-x, c.Y-y
+		if dx < 0 {
+			dx = -dx
+		}
+		if dy < 0 {
+			dy = -dy
+		}
+		if d := dx + dy; d < bestDist {
+			bestDist = d
+			best = c
+		}
+	}
+	return best
+}
+
 func TestCityMapSimulationInvariants(t *testing.T) {
-	grid, intersections, agents, buildings := CityMap()
+	grid, intersections, agents, buildings, parkingSpots := CityMap()
 
 	// 6 internal roads each way: 6x6 four-way crossings + 4x6 perimeter Ts.
 	fourWay, threeWay := 0, 0
@@ -56,36 +75,79 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 		}
 	}
 
-	sim := NewSimulation(grid, agents, intersections, buildings)
+	// Every parking spot must be a TileParking tile whose Dir points at an
+	// adjacent road tile (its access point for the road graph).
+	if len(parkingSpots) == 0 {
+		t.Fatal("no parking spots placed")
+	}
+	for _, c := range parkingSpots {
+		tile := grid.Tiles[c.Y][c.X]
+		if tile.Type != TileParking {
+			t.Fatalf("parking spot (%d,%d) is type %q, want parking", c.X, c.Y, tile.Type)
+		}
+		dx, dy := dirDelta(tile.Dir)
+		ownerX, ownerY := c.X+dx, c.Y+dy
+		if !inBoundsGrid(grid, ownerX, ownerY) || grid.Tiles[ownerY][ownerX].Type != TileRoad {
+			t.Fatalf("parking spot (%d,%d) dir=%s does not border a road tile", c.X, c.Y, tile.Dir)
+		}
+	}
+
+	// Every agent must spawn parked exactly on a parking spot.
+	for _, a := range agents {
+		if a.State != AgentParking {
+			t.Fatalf("agent %s spawned in state %q, want parking", a.ID, a.State)
+		}
+		if grid.Tiles[a.Y][a.X].Type != TileParking {
+			t.Fatalf("agent %s spawned at (%d,%d) which is not a parking tile", a.ID, a.X, a.Y)
+		}
+	}
+
+	sim := NewSimulation(grid, agents, intersections, buildings, parkingSpots)
 
 	crossedBox := false
 	leftHighway := false
 	enteredHighway := false
+	sawDriving := false
+	sawReparked := false
 	wasOnHighway := map[string]bool{}
+	wasDriving := map[string]bool{}
 	for _, a := range agents {
-		wasOnHighway[a.ID] = grid.Tiles[a.Y][a.X].Highway
+		wasOnHighway[a.ID] = false
+		wasDriving[a.ID] = false
 	}
 
-	for step := 0; step < 800; step++ {
-		_, snapshot, _ := sim.Step()
+	for step := 0; step < 4000; step++ {
+		_, snapshot, _, _ := sim.Step()
 
 		seen := map[cell]bool{}
 		for _, a := range snapshot {
 			tile := grid.Tiles[a.Y][a.X]
-			if tile.Type != TileRoad && tile.Type != TileIntersection {
+			if tile.Type != TileRoad && tile.Type != TileIntersection && tile.Type != TileParking {
 				t.Fatalf("step %d: agent %s on non-drivable tile (%d,%d) type=%s",
 					step, a.ID, a.X, a.Y, tile.Type)
 			}
 			if tile.Type == TileIntersection {
 				crossedBox = true
 			}
+			if a.State == AgentParking && (a.ParkProgress < 0 || a.ParkProgress > 1) {
+				t.Fatalf("step %d: agent %s has invalid parkProgress=%f", step, a.ID, a.ParkProgress)
+			}
+
 			pos := cell{a.X, a.Y}
 			if seen[pos] {
 				t.Fatalf("step %d: two agents on tile (%d,%d)", step, a.X, a.Y)
 			}
 			seen[pos] = true
 
-			// Track highway <-> city transitions (ramps must be usable).
+			driving := a.State == AgentDriving
+			if driving {
+				sawDriving = true
+			}
+			if wasDriving[a.ID] && !driving {
+				sawReparked = true
+			}
+			wasDriving[a.ID] = driving
+
 			onHighway := tile.Type == TileRoad && tile.Highway
 			if tile.Type == TileRoad {
 				if wasOnHighway[a.ID] && !onHighway {
@@ -100,18 +162,24 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 	}
 
 	if !crossedBox {
-		t.Fatal("no agent ever entered an intersection in 800 steps")
+		t.Fatal("no agent ever entered an intersection in 4000 steps")
+	}
+	if !sawDriving {
+		t.Fatal("no agent ever left its parking spot in 4000 steps")
+	}
+	if !sawReparked {
+		t.Fatal("no agent ever completed a trip (drove then re-parked) in 4000 steps")
 	}
 	if !leftHighway {
-		t.Fatal("no agent ever exited the highway in 800 steps")
+		t.Fatal("no agent ever exited the highway in 4000 steps")
 	}
 	if !enteredHighway {
-		t.Fatal("no agent ever entered the highway in 800 steps")
+		t.Fatal("no agent ever entered the highway in 4000 steps")
 	}
 }
 
 func TestRedLightBlocksEntry(t *testing.T) {
-	grid, intersections, _, _ := CityMap()
+	grid, intersections, _, _, _ := CityMap()
 
 	// Pick a lighted intersection and park one car right before its
 	// west entry, heading E (approach tile is (x0-1, y0+1)).
@@ -134,13 +202,23 @@ func TestRedLightBlocksEntry(t *testing.T) {
 			approach.X, approach.Y, grid.Tiles[approach.Y][approach.X].Dir)
 	}
 
-	sim := NewSimulation(grid, []Agent{{ID: "car", X: approach.X, Y: approach.Y}}, intersections, nil)
+	// Give the agent a manual path straight through the box (bypassing trip
+	// planning) so this test stays focused on the light-gating behavior.
+	graph := BuildRoadGraph(grid, intersections)
+	exitCell := cell{target.X + 2, target.Y + 1} // first tile east of the box
+	path, ok := graph.AStar(approach, exitCell)
+	if !ok {
+		t.Fatal("no path found across the intersection")
+	}
+
+	agent := Agent{ID: "car", X: approach.X, Y: approach.Y, State: AgentDriving, Path: path[1:]}
+	sim := NewSimulation(grid, []Agent{agent}, intersections, nil, []cell{approach, exitCell})
 
 	enteredOnRed := false
 	enteredOnGreen := false
 	for step := 0; step < int(lightCycleTicks)*3; step++ {
 		phaseBefore := lightPhase(target, sim.tick)
-		_, agents, _ := sim.Step()
+		_, agents, _, _ := sim.Step()
 		a := agents[0]
 		inBox := grid.Tiles[a.Y][a.X].Type == TileIntersection
 
@@ -159,5 +237,85 @@ func TestRedLightBlocksEntry(t *testing.T) {
 	}
 	if !enteredOnGreen {
 		t.Fatal("car never entered the box on green within 3 light cycles")
+	}
+}
+
+// TestHighwayEdgesAreCheaper confirms the mechanism that makes A* prefer the
+// highway on trips where it's worthwhile: edges leaving a highway tile must
+// cost less than edges leaving a normal road tile, so a longer highway
+// detour can still win on total path cost for a sufficiently long trip.
+func TestHighwayEdgesAreCheaper(t *testing.T) {
+	grid, intersections, _, _, _ := CityMap()
+	g := BuildRoadGraph(grid, intersections)
+
+	sawHighwayEdge := false
+	sawNormalEdge := false
+
+	for y := 0; y < grid.Height && !(sawHighwayEdge && sawNormalEdge); y++ {
+		for x := 0; x < grid.Width; x++ {
+			tile := grid.Tiles[y][x]
+			if tile.Type != TileRoad {
+				continue
+			}
+			edges := g.adj[cell{x, y}]
+			if len(edges) == 0 {
+				continue
+			}
+			if tile.Highway && !sawHighwayEdge {
+				if edges[0].weight != highwayWeight {
+					t.Fatalf("highway tile (%d,%d) has edge weight %v, want %v", x, y, edges[0].weight, highwayWeight)
+				}
+				sawHighwayEdge = true
+			}
+			if !tile.Highway && !sawNormalEdge {
+				if edges[0].weight != normalWeight {
+					t.Fatalf("normal road tile (%d,%d) has edge weight %v, want %v", x, y, edges[0].weight, normalWeight)
+				}
+				sawNormalEdge = true
+			}
+		}
+	}
+
+	if !sawHighwayEdge {
+		t.Fatal("no highway tile with outgoing edges found")
+	}
+	if !sawNormalEdge {
+		t.Fatal("no normal road tile with outgoing edges found")
+	}
+	if highwayWeight >= normalWeight {
+		t.Fatalf("highwayWeight (%v) must be cheaper than normalWeight (%v)", highwayWeight, normalWeight)
+	}
+}
+
+// TestAStarPrefersHighwayForLongTrips confirms the emergent routing behavior
+// the weighting exists for: given two points on opposite sides of downtown,
+// the highway detour is geometrically longer but should be cheaper overall,
+// and A* must actually find that route rather than cutting straight across
+// through dozens of light-controlled intersections.
+func TestAStarPrefersHighwayForLongTrips(t *testing.T) {
+	grid, intersections, _, _, parkingSpots := CityMap()
+	g := BuildRoadGraph(grid, intersections)
+
+	// Two parking spots near opposite corners of downtown — close enough to
+	// the ring highway's ramps to make the detour worthwhile, but not
+	// sitting exactly on the perimeter loop itself (which would trivially
+	// be its own efficient direct route). Real trips always start/end at
+	// spots, so this also matches actual simulation usage.
+	start := nearestSpot(parkingSpots, 14, 14)
+	goal := nearestSpot(parkingSpots, 185, 185)
+
+	path, ok := g.AStar(start, goal)
+	if !ok {
+		t.Fatal("no path found between opposite corners of downtown")
+	}
+
+	highwayTiles := 0
+	for _, c := range path {
+		if grid.Tiles[c.Y][c.X].Highway {
+			highwayTiles++
+		}
+	}
+	if highwayTiles == 0 {
+		t.Fatal("A* did not route via the highway for a cross-city trip, expected it to be cheaper")
 	}
 }

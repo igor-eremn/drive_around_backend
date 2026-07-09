@@ -19,7 +19,7 @@ func BuildCoordMap(grid Grid, agents []Agent) CoordMap {
 
 		for x := 0; x < grid.Width; x++ {
 			t := grid.Tiles[y][x].Type
-			if t == TileRoad || t == TileIntersection {
+			if t == TileRoad || t == TileIntersection || t == TileParking {
 				road[y][x] = 1
 			}
 		}
