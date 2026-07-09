@@ -209,7 +209,7 @@ func (s *Simulation) stepStraight(index int, a Agent, tile Tile) bool {
 		rx, ry := a.X+rdx, a.Y+rdy
 		if s.inBounds(rx, ry) {
 			t := s.grid.Tiles[ry][rx]
-			if t.Type == TileRoad && t.Dir == tile.Ramp && s.coordMap.Agent[ry][rx] == emptyAgentVal {
+			if t.Type == TileRoad && dirMatches(t.Dir, tile.Ramp) && s.coordMap.Agent[ry][rx] == emptyAgentVal {
 				s.moveTo(index, rx, ry)
 				return true
 			}
@@ -287,7 +287,7 @@ func (s *Simulation) stepCorner(index int, a Agent, dir RoadDir) bool {
 			continue
 		}
 		t := s.grid.Tiles[ny][nx]
-		if t.Type != TileRoad || t.Dir != d {
+		if t.Type != TileRoad || !dirMatches(t.Dir, d) {
 			continue
 		}
 		if s.coordMap.Agent[ny][nx] != emptyAgentVal {
@@ -297,6 +297,20 @@ func (s *Simulation) stepCorner(index int, a Agent, dir RoadDir) bool {
 		return true
 	}
 	return false
+}
+
+// dirMatches reports whether a tile carries flow along cardinal d — either
+// exactly (straight lane) or as one component of a corner tile. This is what
+// lets corner tiles chain into diagonal ramp staircases.
+func dirMatches(tileDir, d RoadDir) bool {
+	if d == RoadNone {
+		return false
+	}
+	if tileDir == d {
+		return true
+	}
+	a, b := diagonalComponents(tileDir)
+	return a == d || b == d
 }
 
 func dirDelta(dir RoadDir) (int, int) {

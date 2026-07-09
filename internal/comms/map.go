@@ -40,7 +40,7 @@ func CityMap() (Grid, []Intersection, []Agent, []Building) {
 	const cityHi = size - 1 - cityLo // 187
 	riverRows := [2]int{95, 100}     // inclusive band
 	internal := []int{36, 60, 84, 108, 132, 156}
-	exitRampsAt := []int{70, 126}  // highway -> city, per side
+	exitRampsAt := []int{70, 120}  // highway -> city, per side
 	entryRampsAt := []int{58, 148} // city -> highway, per side
 
 	tiles := make([][]Tile, size)
@@ -125,55 +125,58 @@ func CityMap() (Grid, []Intersection, []Agent, []Building) {
 	loopLane(cityLo+1, cityHi-1, false)
 
 	// ── Highway ramps across the gap (rings 5..11) ──
-	// Exits leave the highway's inner (right-hand) lane; entries feed it.
-	hwInner := hwMin + hwLanes - 1        // innermost highway ring (4)
-	gapLo, gapHi := hwInner+1, cityLo-1   // 5..11
-	hiEdge := size - 1 - hwInner          // 195
-	gapLo2, gapHi2 := size-1-gapHi, size-1-gapLo // 188..194
+	// Each ramp is a diagonal STAIRCASE of corner tiles (the frontend rounds
+	// corners, so it reads as a smooth curved slip road), ending in one
+	// cardinal tile that merges into the destination lane. Exits leave the
+	// highway's inner (right-hand) lane; entries feed it.
+	hwInner := hwMin + hwLanes - 1 // innermost highway ring (4)
+	hiEdge := size - 1 - hwInner   // 195
+
+	// stair walks the same preference rule stepCorner uses (turn away from
+	// the arrival direction), placing `diag` corner tiles until `terminal`,
+	// where a single cardinal `exitDir` tile hands over to normal movement.
+	stair := func(x, y int, diag, arrival, exitDir RoadDir, terminal func(x, y int) bool) {
+		for !terminal(x, y) {
+			road(x, y, diag)
+			compA, compB := diagonalComponents(diag)
+			d := compA
+			if arrival == compA {
+				d = compB
+			}
+			ddx, ddy := dirDelta(d)
+			x, y = x+ddx, y+ddy
+			arrival = d
+		}
+		road(x, y, exitDir)
+	}
 
 	for _, c := range exitRampsAt {
-		// top: highway E lane -> ramp S -> city W lane
+		// top: E lane peels off forward-right, curving down to the city W lane
 		tiles[hwInner][c].Ramp = RoadS
-		for y := gapLo; y <= gapHi; y++ {
-			road(c, y, RoadS)
-		}
-		// bottom: highway W lane -> ramp N -> city E lane
+		stair(c, hwInner+1, RoadSE, RoadS, RoadS, func(_, y int) bool { return y == cityLo-1 })
+		// bottom: W lane -> city E lane
 		tiles[hiEdge][c].Ramp = RoadN
-		for y := gapLo2; y <= gapHi2; y++ {
-			road(c, y, RoadN)
-		}
-		// left: highway N lane -> ramp E -> city S lane
+		stair(c, hiEdge-1, RoadNW, RoadN, RoadN, func(_, y int) bool { return y == cityHi+1 })
+		// left: N lane -> city S lane
 		tiles[c][hwInner].Ramp = RoadE
-		for x := gapLo; x <= gapHi; x++ {
-			road(x, c, RoadE)
-		}
-		// right: highway S lane -> ramp W -> city N lane
+		stair(hwInner+1, c, RoadNE, RoadE, RoadE, func(x, _ int) bool { return x == cityLo-1 })
+		// right: S lane -> city N lane
 		tiles[c][hiEdge].Ramp = RoadW
-		for x := gapLo2; x <= gapHi2; x++ {
-			road(x, c, RoadW)
-		}
+		stair(hiEdge-1, c, RoadSW, RoadW, RoadW, func(x, _ int) bool { return x == cityHi+1 })
 	}
 	for _, c := range entryRampsAt {
-		// top: city W lane -> ramp N -> highway E lane
+		// top: city W lane peels off forward-right, climbing to the E lane
 		tiles[cityLo][c].Ramp = RoadN
-		for y := gapLo; y <= gapHi; y++ {
-			road(c, y, RoadN)
-		}
-		// bottom: city E lane -> ramp S -> highway W lane
+		stair(c, cityLo-1, RoadNW, RoadN, RoadN, func(_, y int) bool { return y == hwInner+1 })
+		// bottom: city E lane -> highway W lane
 		tiles[cityHi][c].Ramp = RoadS
-		for y := gapLo2; y <= gapHi2; y++ {
-			road(c, y, RoadS)
-		}
-		// left: city S lane -> ramp W -> highway N lane
+		stair(c, cityHi+1, RoadSE, RoadS, RoadS, func(_, y int) bool { return y == hiEdge-1 })
+		// left: city S lane -> highway N lane
 		tiles[c][cityLo].Ramp = RoadW
-		for x := gapLo; x <= gapHi; x++ {
-			road(x, c, RoadW)
-		}
-		// right: city N lane -> ramp E -> highway S lane
+		stair(cityLo-1, c, RoadSW, RoadW, RoadW, func(x, _ int) bool { return x == hwInner+1 })
+		// right: city N lane -> highway S lane
 		tiles[c][cityHi].Ramp = RoadE
-		for x := gapLo2; x <= gapHi2; x++ {
-			road(x, c, RoadE)
-		}
+		stair(cityHi+1, c, RoadNE, RoadE, RoadE, func(x, _ int) bool { return x == hiEdge-1 })
 	}
 
 	// ── Internal roads spanning the city ──
@@ -240,8 +243,9 @@ func CityMap() (Grid, []Intersection, []Agent, []Building) {
 func placeBuildings(grid Grid, roadCols []int) []Building {
 	rng := rand.New(rand.NewSource(7))
 
-	// Larger footprints dominate so the skyline reads as a dense city.
-	footprints := [][2]int{{1, 1}, {2, 1}, {1, 2}, {2, 2}, {2, 2}, {2, 1}, {1, 2}}
+	// Wide footprints dominate so blocks read as solid city fabric with
+	// narrow alleys instead of scattered towers on empty lots.
+	footprints := [][2]int{{2, 2}, {2, 2}, {2, 2}, {3, 2}, {2, 3}, {3, 3}, {3, 3}, {2, 1}, {1, 2}}
 	center := float64(grid.Width) / 2
 
 	buildings := make([]Building, 0, 4096)
@@ -265,9 +269,9 @@ func placeBuildings(grid Grid, roadCols []int) []Building {
 			y0 := roadCols[bj] + 3
 			y1 := roadCols[bj+1] - 2
 
-			for y := y0; y <= y1; y += 3 {
-				for x := x0; x <= x1; x += 3 {
-					if rng.Float64() < 0.18 {
+			for y := y0; y <= y1; y += 4 {
+				for x := x0; x <= x1; x += 4 {
+					if rng.Float64() < 0.08 {
 						continue
 					}
 					fp := footprints[rng.Intn(len(footprints))]
