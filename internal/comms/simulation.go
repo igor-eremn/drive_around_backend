@@ -19,6 +19,11 @@ const (
 	parkDwellSpan = 10
 )
 
+// A driving car blocked this many consecutive ticks abandons its trip and
+// replans to a different destination — the escape valve for pathological
+// jams that occupancy rules alone can't untangle.
+const replanAfterBlockedTicks = 40
+
 // RouteUpdate is the wire format for a freshly planned trip, broadcast only
 // when an agent starts a new trip (not every tick) so the frontend can draw
 // its route line without per-tick bandwidth cost.
@@ -35,12 +40,17 @@ type Simulation struct {
 	interIndex    map[cell]int // box tile -> index into intersections
 	buildings     []Building   // static; served to clients on request
 	parkingSpots  []cell       // every parking spot cell; trip destinations are drawn from here
-	graph         *RoadGraph
-	coordMap      CoordMap
-	tick          uint64
-	paused        bool
-	rng           *rand.Rand
-	initial       initialSnapshot
+	// Spot -> agent id that is currently driving toward it. A spot can be
+	// the destination of at most one car, and only if unoccupied — without
+	// this, a car waiting to pull into an occupied spot blocks the road
+	// tile that is the occupant's only way out: a permanent deadlock.
+	reserved map[cell]string
+	graph    *RoadGraph
+	coordMap CoordMap
+	tick     uint64
+	paused   bool
+	rng      *rand.Rand
+	initial  initialSnapshot
 }
 
 type initialSnapshot struct {
@@ -66,6 +76,7 @@ func NewSimulation(grid Grid, agents []Agent, intersections []Intersection, buil
 		interIndex:    interIndex,
 		buildings:     buildings,
 		parkingSpots:  parkingSpots,
+		reserved:      make(map[cell]string),
 		graph:         BuildRoadGraph(gridCopy, intersections),
 		coordMap:      BuildCoordMap(gridCopy, agentsCopy),
 		rng:           rand.New(rand.NewSource(1)),
@@ -159,6 +170,7 @@ func (s *Simulation) Restart() (uint64, []Agent, CoordMap) {
 
 	s.grid = cloneGrid(s.initial.grid)
 	s.agents = cloneAgents(s.initial.agents)
+	s.reserved = make(map[cell]string)
 	s.coordMap = BuildCoordMap(s.grid, s.agents)
 	s.tick = 0
 	s.paused = false
@@ -186,7 +198,17 @@ func (s *Simulation) Step() (uint64, []Agent, []LightState, []RouteUpdate) {
 			s.tickParking(i, &routeUpdates)
 			continue
 		}
-		s.stepAgent(i)
+		moved := s.stepAgent(i)
+		if moved {
+			s.agents[i].BlockedTicks = 0
+			continue
+		}
+		s.agents[i].BlockedTicks++
+		if s.agents[i].BlockedTicks >= replanAfterBlockedTicks {
+			if path, ok := s.replanTrip(i); ok {
+				routeUpdates = append(routeUpdates, RouteUpdate{ID: s.agents[i].ID, Cells: path})
+			}
+		}
 	}
 
 	s.tick++
@@ -208,7 +230,7 @@ func (s *Simulation) tickParking(index int, routeUpdates *[]RouteUpdate) {
 	}
 }
 
-// startNewTrip picks a random parking spot (other than the current one),
+// startNewTrip picks a random free, unreserved parking spot, reserves it,
 // routes to it with A*, and switches the agent to AgentDriving. If no route
 // is found (shouldn't happen on a connected graph) the car waits one tick
 // and retries rather than busy-looping within this call.
@@ -221,12 +243,20 @@ func (s *Simulation) startNewTrip(index int) ([]cell, bool) {
 		if dest == origin {
 			continue
 		}
+		// Only target spots nobody occupies or is already driving toward —
+		// see the `reserved` field comment for the deadlock this prevents.
+		if s.coordMap.Agent[dest.Y][dest.X] != emptyAgentVal || s.reserved[dest] != "" {
+			continue
+		}
 		path, ok := s.graph.AStar(origin, dest)
 		if !ok || len(path) < 2 {
 			continue
 		}
+		s.reserved[dest] = a.ID
 		s.agents[index].Path = path[1:]
+		s.agents[index].Dest = dest
 		s.agents[index].State = AgentDriving
+		s.agents[index].BlockedTicks = 0
 		s.agents[index].ParkProgress = 0
 		s.agents[index].ParkTicksLeft = 0
 		s.agents[index].ParkTotalTicks = 0
@@ -237,17 +267,53 @@ func (s *Simulation) startNewTrip(index int) ([]cell, bool) {
 	return nil, false
 }
 
+// replanTrip abandons the current trip (releasing its reservation) and
+// routes the still-driving agent from wherever it is to a fresh destination.
+func (s *Simulation) replanTrip(index int) ([]cell, bool) {
+	a := s.agents[index]
+	if s.reserved[a.Dest] == a.ID {
+		delete(s.reserved, a.Dest)
+	}
+	origin := cell{a.X, a.Y}
+
+	for attempt := 0; attempt < 6; attempt++ {
+		dest := s.parkingSpots[s.rng.Intn(len(s.parkingSpots))]
+		if dest == origin {
+			continue
+		}
+		if s.coordMap.Agent[dest.Y][dest.X] != emptyAgentVal || s.reserved[dest] != "" {
+			continue
+		}
+		path, ok := s.graph.AStar(origin, dest)
+		if !ok || len(path) < 2 {
+			continue
+		}
+		s.reserved[dest] = a.ID
+		s.agents[index].Path = path[1:]
+		s.agents[index].Dest = dest
+		s.agents[index].BlockedTicks = 0
+		return path, true
+	}
+
+	// Nothing reachable right now; keep the old path and try again later.
+	s.reserved[a.Dest] = a.ID
+	s.agents[index].BlockedTicks = 0
+	return nil, false
+}
+
 // stepAgent advances a driving agent one tile, plus a second tile if it's a
 // fast car currently on a highway tile (arrival at the destination, which
-// switches state to AgentParking, naturally stops the second step).
-func (s *Simulation) stepAgent(index int) {
+// switches state to AgentParking, naturally stops the second step). Returns
+// whether the agent moved at all this tick.
+func (s *Simulation) stepAgent(index int) bool {
 	if !s.stepAgentOnce(index) {
-		return
+		return false
 	}
 	a := s.agents[index]
 	if a.State == AgentDriving && a.Speed >= 2 && s.inBounds(a.X, a.Y) && s.grid.Tiles[a.Y][a.X].Highway {
 		s.stepAgentOnce(index)
 	}
+	return true
 }
 
 // stepAgentOnce advances one tile along the agent's precomputed Path. Since
@@ -279,6 +345,10 @@ func (s *Simulation) stepAgentOnce(index int) bool {
 	s.agents[index].Path = remaining
 
 	if len(remaining) == 0 {
+		// Arrived: the spot is now held by occupancy, not the reservation.
+		if s.reserved[a.Dest] == a.ID {
+			delete(s.reserved, a.Dest)
+		}
 		ticks := parkDwellMin + s.rng.Intn(parkDwellSpan)
 		s.agents[index].State = AgentParking
 		s.agents[index].ParkTicksLeft = ticks

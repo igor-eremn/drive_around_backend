@@ -24,7 +24,8 @@ func nearestSpot(spots []cell, x, y int) cell {
 func TestCityMapSimulationInvariants(t *testing.T) {
 	grid, intersections, agents, buildings, parkingSpots := CityMap()
 
-	// 6 internal roads each way: 6x6 four-way crossings + 4x6 perimeter Ts.
+	// The irregular grid must still produce only valid 3/4-arm crossings,
+	// with plenty of both kinds (perimeter Ts + partial-road dead-end Ts).
 	fourWay, threeWay := 0, 0
 	for _, it := range intersections {
 		switch len(it.Arms) {
@@ -36,8 +37,44 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 			t.Fatalf("intersection %d at (%d,%d) has %d arms", it.ID, it.X, it.Y, len(it.Arms))
 		}
 	}
-	if fourWay != 36 || threeWay != 24 {
-		t.Fatalf("expected 36 four-way and 24 three-way, got %d and %d", fourWay, threeWay)
+	if fourWay < 20 || threeWay < 15 {
+		t.Fatalf("suspiciously few intersections: %d four-way, %d three-way", fourWay, threeWay)
+	}
+
+	// The partial roads must dead-end into T intersections at known spots.
+	wantTs := []cell{{50, 70}, {142, 46}, {30, 134}, {168, 134}}
+	for _, want := range wantTs {
+		found := false
+		for _, it := range intersections {
+			if it.X == want.X && it.Y == want.Y {
+				if len(it.Arms) != 3 {
+					t.Fatalf("partial-road crossing at (%d,%d) has %d arms, want 3", want.X, want.Y, len(it.Arms))
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected a T intersection at (%d,%d)", want.X, want.Y)
+		}
+	}
+
+	// The expressway must exist, be Highway-flagged, and be interruption-free
+	// between crossings (rows 92/93 spanning the city).
+	expresswayTiles := 0
+	for x := 3; x < grid.Width-3; x++ {
+		for _, y := range []int{92, 93} {
+			tt := grid.Tiles[y][x]
+			if tt.Type == TileRoad {
+				if !tt.Highway {
+					t.Fatalf("expressway tile (%d,%d) not Highway-flagged", x, y)
+				}
+				expresswayTiles++
+			}
+		}
+	}
+	if expresswayTiles < 300 {
+		t.Fatalf("expressway looks broken: only %d highway tiles on rows 92/93", expresswayTiles)
 	}
 
 	// The river must be crossed by bridges.
@@ -107,10 +144,9 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 	crossedBox := false
 	leftHighway := false
 	enteredHighway := false
-	sawDriving := false
-	sawReparked := false
 	wasOnHighway := map[string]bool{}
 	wasDriving := map[string]bool{}
+	tripsCompleted := map[string]int{}
 	for _, a := range agents {
 		wasOnHighway[a.ID] = false
 		wasDriving[a.ID] = false
@@ -140,11 +176,8 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 			seen[pos] = true
 
 			driving := a.State == AgentDriving
-			if driving {
-				sawDriving = true
-			}
 			if wasDriving[a.ID] && !driving {
-				sawReparked = true
+				tripsCompleted[a.ID]++
 			}
 			wasDriving[a.ID] = driving
 
@@ -164,11 +197,13 @@ func TestCityMapSimulationInvariants(t *testing.T) {
 	if !crossedBox {
 		t.Fatal("no agent ever entered an intersection in 4000 steps")
 	}
-	if !sawDriving {
-		t.Fatal("no agent ever left its parking spot in 4000 steps")
-	}
-	if !sawReparked {
-		t.Fatal("no agent ever completed a trip (drove then re-parked) in 4000 steps")
+	// EVERY agent must complete at least one full park→drive→park trip —
+	// the strongest available signal against the reservation-deadlock class
+	// of bug (a wedged car never re-parks).
+	for _, a := range agents {
+		if tripsCompleted[a.ID] == 0 {
+			t.Fatalf("agent %s never completed a trip in 4000 steps (stuck?)", a.ID)
+		}
 	}
 	if !leftHighway {
 		t.Fatal("no agent ever exited the highway in 4000 steps")

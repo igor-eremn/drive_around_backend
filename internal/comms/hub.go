@@ -12,6 +12,7 @@ const (
 	TileIntersection TileType = "intersection"
 	TileWater        TileType = "water"
 	TileParking      TileType = "parking"
+	TilePark         TileType = "park" // grass + trees, purely decorative
 )
 
 type Tile struct {
@@ -71,6 +72,10 @@ type Agent struct {
 	// Remaining fine-grained cell path to the current destination
 	// (a parking spot). Computed once per trip by A*.
 	Path []cell `json:"-"`
+	// Trip destination (the reserved parking spot) while driving.
+	Dest cell `json:"-"`
+	// Consecutive ticks a driving agent failed to move (replan trigger).
+	BlockedTicks int `json:"-"`
 
 	ParkTicksLeft  int `json:"-"`
 	ParkTotalTicks int `json:"-"`
