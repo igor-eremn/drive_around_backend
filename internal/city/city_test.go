@@ -1,6 +1,7 @@
 package city
 
 import (
+	"fmt"
 	"testing"
 
 	"backend/internal/geom"
@@ -111,4 +112,43 @@ func TestBuildingsStayOffTheRoads(t *testing.T) {
 		}
 	}
 	t.Logf("%d nodes, %d links, %d lanes, %d spots, %d buildings", len(c.Nodes), len(c.Links), len(c.Lanes), len(c.Spots), len(c.Buildings))
+}
+
+// Pedestrians walk 3.3 m in from the curb, so the sidewalk must stay clear.
+func TestBuildingsAndLandmarksLeaveTheSidewalkClear(t *testing.T) {
+	c := Build()
+	clear := func(what string, p geom.Vec, need float64) {
+		for _, r := range c.Roads {
+			if r.Class == Highway || r.Class == Ramp {
+				continue
+			}
+			for s := 0.0; s < r.Center.Len(); s += 2 {
+				if gap := r.Center.At(s).Dist(p) - r.HalfWidth(); gap < need {
+					t.Fatalf("%s is %.1f m from the curb of %s", what, gap, r.Name)
+				}
+			}
+		}
+	}
+	for i, b := range c.Buildings {
+		for _, u := range []float64{-0.5, 0, 0.5} {
+			front := b.Pos.Add(geom.Dir(b.Angle).Scale(u * b.W)).Add(geom.Right(b.Angle).Scale(-0.5 * b.D))
+			clear(fmt.Sprintf("building %d", i), front, 3.8)
+		}
+	}
+	kinds := map[LandmarkKind]bool{}
+	for _, l := range c.Landmarks {
+		kinds[l.Kind] = true
+		if l.Kind == Stadium {
+			// An oval, 108 by 86 m.
+			for _, side := range []float64{-1, 1} {
+				clear("stadium", l.Pos.Add(geom.Dir(l.Angle).Scale(side*54)), 3.8)
+				clear("stadium", l.Pos.Add(geom.Right(l.Angle).Scale(side*43)), 3.8)
+			}
+			continue
+		}
+		clear(string(l.Kind), l.Pos, l.Radius)
+	}
+	if len(kinds) != 5 {
+		t.Errorf("only %d kinds of landmark", len(kinds))
+	}
 }

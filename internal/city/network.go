@@ -47,6 +47,7 @@ const (
 	ParkingWidth = 2.6
 	shoulder     = 0.6
 	spotLength   = 7.5
+	BusLength    = 11.0
 )
 
 // Turn is a movement through a junction.
@@ -139,6 +140,7 @@ type Lane struct {
 type Spot struct {
 	Lane int
 	S    float64 // where a parked car's front bumper sits
+	Bus  bool    // a bus stop, in a bay cut into the sidewalk
 }
 
 type Network struct {
@@ -191,6 +193,9 @@ func (n *Network) connect() {
 // SpotPose is the curbside center and heading of a parking place.
 func (n *Network) SpotPose(s Spot) (geom.Vec, float64) {
 	path, center := n.Lanes[s.Lane].Path, s.S-2.6
+	if s.Bus {
+		center = s.S - BusLength/2
+	}
 	heading := path.Heading(center)
 	return path.At(center).Add(geom.Right(heading).Scale(LaneWidth/2 + ParkingWidth/2)), heading
 }

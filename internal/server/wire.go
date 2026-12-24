@@ -18,8 +18,10 @@ type wireCity struct {
 	Links     []wireLink     `json:"links"`
 	Areas     []wireArea     `json:"areas"`
 	Buildings [][7]float64   `json:"buildings"` // x, y, w, d, angle, floors, style
-	Spots     [][3]float64   `json:"spots"`     // x, y, heading
-	Kinds     []int          `json:"kinds"`     // vehicle kind by car id, up to MaxCars
+	Landmarks []wireLandmark `json:"landmarks"`
+	Stops     [][3]float64   `json:"stops"` // bus stops: x, y, heading
+	Spots     [][3]float64   `json:"spots"` // x, y, heading
+	Kinds     []int          `json:"kinds"` // vehicle kind by car id, up to MaxCars
 }
 
 type wireRiver struct {
@@ -52,6 +54,16 @@ type wireLink struct {
 	Phase int       `json:"phase"`
 	Path  []float64 `json:"path"` // middle of its lanes
 	Width float64   `json:"width"`
+	// Turns each lane allows, innermost first: 1 left, 2 straight, 4 right.
+	Turns []int `json:"turns"`
+}
+
+type wireLandmark struct {
+	Kind   city.LandmarkKind `json:"kind"`
+	X      float64           `json:"x"`
+	Y      float64           `json:"y"`
+	Angle  float64           `json:"angle"`
+	Radius float64           `json:"radius"`
 }
 
 type wireArea struct {
@@ -93,7 +105,7 @@ func encodeCity(c *city.City, kinds []sim.Kind) wireCity {
 		if len(first.Connectors) > 0 {
 			phase = c.Lanes[first.Connectors[0]].Phase
 		}
-		w.Links = append(w.Links, wireLink{l.Road, l.To, phase, flat(middle), float64(len(l.Lanes)) * city.LaneWidth})
+		w.Links = append(w.Links, wireLink{l.Road, l.To, phase, flat(middle), float64(len(l.Lanes)) * city.LaneWidth, turns(c, l)})
 	}
 	for _, a := range c.Areas {
 		w.Areas = append(w.Areas, wireArea{a.Kind, flat(a.Outline)})
@@ -105,9 +117,28 @@ func encodeCity(c *city.City, kinds []sim.Kind) wireCity {
 	}
 	for _, s := range c.Spots {
 		pos, heading := c.SpotPose(s)
-		w.Spots = append(w.Spots, [3]float64{round(pos.X), round(pos.Y), round(heading)})
+		place := [3]float64{round(pos.X), round(pos.Y), round(heading)}
+		if s.Bus {
+			w.Stops = append(w.Stops, place)
+		} else {
+			w.Spots = append(w.Spots, place)
+		}
+	}
+	for _, l := range c.Landmarks {
+		w.Landmarks = append(w.Landmarks, wireLandmark{l.Kind, round(l.Pos.X), round(l.Pos.Y), round(l.Angle), l.Radius})
 	}
 	return w
+}
+
+func turns(c *city.City, l city.Link) []int {
+	bit := map[city.Turn]int{city.Left: 1, city.Straight: 2, city.Right: 4}
+	out := make([]int, len(l.Lanes))
+	for i, lane := range l.Lanes {
+		for _, id := range c.Lanes[lane].Connectors {
+			out[i] |= bit[c.Lanes[id].Turn]
+		}
+	}
+	return out
 }
 
 // Everything that moves is sent as one small binary frame, little-endian:

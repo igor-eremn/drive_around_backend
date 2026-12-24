@@ -17,7 +17,8 @@ type gridLine struct {
 
 // Running north-south.
 var cols = []gridLine{
-	{-800, Ring, "West Ring"},
+	{-990, Ring, "West Ring"},
+	{-800, Avenue, "Tannery Avenue"},
 	{-610, Avenue, "Mill Avenue"},
 	{-430, Street, "Poplar Street"},
 	{-250, Street, "Foundry Street"},
@@ -26,12 +27,14 @@ var cols = []gridLine{
 	{310, Avenue, "Station Avenue"},
 	{500, Street, "Garden Street"},
 	{660, Avenue, "Harbor Avenue"},
-	{800, Ring, "East Ring"},
+	{800, Avenue, "Shipyard Avenue"},
+	{990, Ring, "East Ring"},
 }
 
 // Running west-east.
 var rows = []gridLine{
-	{-600, Ring, "North Ring"},
+	{-760, Ring, "North Ring"},
+	{-600, Street, "Hillside Street"},
 	{-440, Street, "Linden Street"},
 	{-290, Avenue, "Park Avenue"},
 	{-150, Avenue, "Market Avenue"},
@@ -39,7 +42,8 @@ var rows = []gridLine{
 	{170, Street, "Quay Street"},
 	{350, Avenue, "Bridge Avenue"},
 	{480, Street, "Orchard Street"},
-	{600, Ring, "South Ring"},
+	{600, Street, "Meadow Street"},
+	{750, Ring, "South Ring"},
 }
 
 const (
@@ -49,17 +53,21 @@ const (
 	riverWidth  = 58.0
 )
 
+// corridorRow is the row north of the expressway; the next one is south of it.
+const corridorRow = 4
+
 // Blocks of a column (first index) that are missing below a row (second
 // index). They leave T junctions and larger blocks. Only some streets cross
-// the river (row 5) and the expressway (row 3).
+// the river (row 6) and the expressway (row 4).
 var missingColumn = map[[2]int]bool{
-	{2, 5}: true, {3, 5}: true, {5, 5}: true, {7, 5}: true,
-	{2, 3}: true, {5, 3}: true, {7, 3}: true,
-	{5, 1}: true, {3, 7}: true, {7, 7}: true,
+	{3, 6}: true, {4, 6}: true, {6, 6}: true, {8, 6}: true,
+	{3, 4}: true, {6, 4}: true, {8, 4}: true,
+	{6, 2}: true, {4, 8}: true, {8, 8}: true,
+	{4, 0}: true, {8, 0}: true, {3, 9}: true,
 }
 
 // The same for rows: missing to the right of a column.
-var missingRow = map[[2]int]bool{{1, 7}: true, {7, 4}: true}
+var missingRow = map[[2]int]bool{{2, 8}: true, {8, 5}: true}
 
 // rampSpec joins the expressway at x to the avenues beside it at street. The
 // eastbound side uses it as an exit or an entry; the westbound side is the
@@ -86,6 +94,13 @@ func warp(x, y float64) geom.Vec {
 func warpAngle(x, y float64) float64 {
 	a, b := warp(x-1, y), warp(x+1, y)
 	return math.Atan2(b.Y-a.Y, b.X-a.X)
+}
+
+// warpAngleSouth is the same for lines that run north to south, which the warp
+// bends differently.
+func warpAngleSouth(x, y float64) float64 {
+	a, b := warp(x, y-1), warp(x, y+1)
+	return math.Atan2(a.X-b.X, b.Y-a.Y)
 }
 
 func warpedLine(x0, y0, x1, y1 float64) geom.Path {
@@ -118,7 +133,7 @@ func buildNetwork() *Network {
 	}
 	feet := map[int][]foot{} // by row
 	for _, ramp := range ramps {
-		for _, r := range []int{3, 4} {
+		for _, r := range []int{corridorRow, corridorRow + 1} {
 			feet[r] = append(feet[r], foot{ramp.street, n.addNode(Crossing, warp(ramp.street, rows[r].at))})
 		}
 	}
@@ -130,7 +145,7 @@ func buildNetwork() *Network {
 			}
 			from, to := crossing[c][r], crossing[c][r+1]
 			y0, y1 := rows[r].at, rows[r+1].at
-			if r == 3 && (c == 0 || c == len(cols)-1) {
+			if r == corridorRow && (c == 0 || c == len(cols)-1) {
 				mid := west
 				if c > 0 {
 					mid = east
@@ -200,9 +215,9 @@ func (n *Network) addExpressway(west, east int, footNode func(row, ramp int) int
 		heading := warpAngle(ramp.x, highwayY)
 		// side -1 is the westbound carriageway (north), 1 the eastbound.
 		for _, side := range []float64{-1, 1} {
-			row := 3
+			row := corridorRow
 			if side > 0 {
-				row = 4
+				row++
 			}
 			foot := footNode(row, i)
 			top := pos.Add(geom.Right(heading).Scale(side * outer))

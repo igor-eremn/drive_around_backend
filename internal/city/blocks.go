@@ -7,7 +7,8 @@ import (
 	"backend/internal/geom"
 )
 
-// Building is a box on the ground, turned to face its street.
+// Building is a box on the ground. Its front, which faces the street, is to
+// the left of its angle.
 type Building struct {
 	Pos    geom.Vec // center
 	W, D   float64  // along and away from the street
@@ -29,6 +30,30 @@ type Area struct {
 	Outline []geom.Vec
 }
 
+type LandmarkKind string
+
+const (
+	Stadium  LandmarkKind = "stadium"
+	Church   LandmarkKind = "church"
+	Pond     LandmarkKind = "pond"
+	Wheel    LandmarkKind = "wheel"
+	Fountain LandmarkKind = "fountain"
+)
+
+// Landmark stands on its own land. Trees keep Radius away from it.
+type Landmark struct {
+	Kind   LandmarkKind
+	Pos    geom.Vec
+	Angle  float64
+	Radius float64
+}
+
+// Blocks given over to a landmark, by column and row.
+var landmarkBlocks = map[[2]int]LandmarkKind{
+	{9, 8}: Stadium, {2, 8}: Church, {7, 1}: Church,
+	{5, 2}: Pond, {6, 2}: Wheel,
+}
+
 // City is the finished world.
 type City struct {
 	*Network
@@ -36,10 +61,11 @@ type City struct {
 	RiverWidth float64
 	Areas      []Area
 	Buildings  []Building
+	Landmarks  []Landmark
 }
 
 const (
-	sidewalk      = 4.0
+	sidewalk      = 4.8
 	buildingStyle = 6
 )
 
@@ -63,7 +89,33 @@ func Build() *City {
 			b.cell(col, row)
 		}
 	}
+	c.addBusStops()
 	return c
+}
+
+// addBusStops puts one stop on each longer stretch of avenue and boulevard.
+func (c *City) addBusStops() {
+	for _, l := range c.Links {
+		class := c.Roads[l.Road].Class
+		if (class != Avenue && class != Boulevard) || l.Length < 90 {
+			continue
+		}
+		stop := Spot{Lane: l.Lanes[len(l.Lanes)-1], S: l.Length*0.55 + BusLength/2, Bus: true}
+		pos, _ := c.SpotPose(stop)
+		if c.nearRamp(pos, 14) || c.nearRiver(pos) {
+			continue
+		}
+		c.Spots = append(c.Spots, stop)
+	}
+}
+
+func (c *City) nearRiver(pos geom.Vec) bool {
+	for s := 0.0; s < c.River.Len(); s += 8 {
+		if c.River.At(s).Dist(pos) < c.RiverWidth/2+20 {
+			return true
+		}
+	}
+	return false
 }
 
 type blockBuilder struct {
@@ -101,10 +153,10 @@ func (b *blockBuilder) cell(col, row int) {
 		// Buildings face the streets; the banks stay green.
 		b.quay(north, north.y0+sidewalk, true)
 		b.quay(south, south.y1-sidewalk, false)
-	case row == 1 && (col == 4 || col == 5):
+	case landmarkBlocks[[2]int{col, row}] != "":
 		b.pave(block)
-		b.area(Park, block.inset(sidewalk))
-	case row == 3:
+		b.landmarkBlock(landmarkBlocks[[2]int{col, row}], block.inset(sidewalk))
+	case row == corridorRow:
 		// The expressway corridor: one row of buildings along each avenue.
 		b.pave(block)
 		b.area(Park, rect{block.x0 + sidewalk, block.y0 + sidewalk + 26, block.x1 - sidewalk, block.y1 - sidewalk - 26})
@@ -114,6 +166,31 @@ func (b *blockBuilder) cell(col, row int) {
 		b.pave(block)
 		b.fill(block.inset(sidewalk))
 	}
+}
+
+func (b *blockBuilder) landmarkBlock(kind LandmarkKind, r rect) {
+	switch kind {
+	case Stadium:
+		b.area(Plaza, r)
+		b.landmark(kind, r, 56)
+	case Church:
+		// Houses around a square, with the church in the middle.
+		b.frame(r, 15)
+		square := r.inset(22)
+		b.area(Plaza, square)
+		b.landmark(kind, square, 20)
+	case Pond:
+		b.area(Park, r)
+		b.landmark(kind, r, 42)
+	default:
+		b.area(Park, r)
+		b.landmark(kind, r, 24)
+	}
+}
+
+func (b *blockBuilder) landmark(kind LandmarkKind, r rect, radius float64) {
+	x, y := (r.x0+r.x1)/2, (r.y0+r.y1)/2
+	b.city.Landmarks = append(b.city.Landmarks, Landmark{Kind: kind, Pos: warp(x, y), Angle: warpAngle(x, y), Radius: radius})
 }
 
 func (b *blockBuilder) pave(r rect) { b.area(Pavement, r) }
@@ -153,22 +230,30 @@ func (b *blockBuilder) area(kind AreaKind, r rect) {
 // fill lines a block with buildings and gives the middle a use.
 func (b *blockBuilder) fill(r rect) {
 	depth := 15 + b.rng.Float64()*5
-	b.row(r.x0, r.x1, r.y0, depth, true)
-	b.row(r.x0, r.x1, r.y1, depth, false)
-	b.column(r.y0+depth+2, r.y1-depth-2, r.x0, depth, true)
-	b.column(r.y0+depth+2, r.y1-depth-2, r.x1, depth, false)
+	b.frame(r, depth)
 
 	middle := r.inset(depth + 7)
 	if middle.w() < 24 || middle.h() < 24 {
 		return
 	}
 	switch roll := b.rng.Float64(); {
-	case roll < 0.5:
+	case roll < 0.45:
 		b.area(Park, middle)
+	case roll < 0.65:
+		b.area(Plaza, middle)
+		b.landmark(Fountain, middle, 8)
 	default:
 		b.area(Plaza, middle)
 		b.row(middle.x0+10, middle.x1-10, middle.y0+middle.h()/2-9, 18, true)
 	}
+}
+
+// frame puts buildings along all four sides of a block.
+func (b *blockBuilder) frame(r rect, depth float64) {
+	b.row(r.x0, r.x1, r.y0, depth, true)
+	b.row(r.x0, r.x1, r.y1, depth, false)
+	b.column(r.y0+depth+2, r.y1-depth-2, r.x0, depth, true)
+	b.column(r.y0+depth+2, r.y1-depth-2, r.x1, depth, false)
 }
 
 func (b *blockBuilder) quay(r rect, y float64, south bool) {
@@ -182,22 +267,27 @@ func (b *blockBuilder) quay(r rect, y float64, south bool) {
 
 // row places buildings side by side along y, extending south or north of it.
 func (b *blockBuilder) row(x0, x1, y, depth float64, south bool) {
-	b.split(x0, x1, func(from, to float64) {
+	const slant = 2 // blocks aren't quite square, so end houses keep off the side streets
+	b.split(x0+slant, x1-slant, func(from, to float64) {
 		d := depth * (0.85 + 0.15*b.rng.Float64())
+		angle := 0.0
 		if !south {
-			d = -d
+			d, angle = -d, math.Pi
 		}
-		b.building((from+to)/2, y+d/2, to-from, math.Abs(d), 0)
+		x, y := (from+to)/2, y+d/2
+		b.building(x, y, to-from, math.Abs(d), angle+warpAngle(x, y))
 	})
 }
 
 func (b *blockBuilder) column(y0, y1, x, depth float64, east bool) {
 	b.split(y0, y1, func(from, to float64) {
 		d := depth * (0.85 + 0.15*b.rng.Float64())
+		angle := -math.Pi / 2
 		if !east {
-			d = -d
+			d, angle = -d, math.Pi/2
 		}
-		b.building(x+d/2, (from+to)/2, to-from, math.Abs(d), math.Pi/2)
+		x, y := x+d/2, (from+to)/2
+		b.building(x, y, to-from, math.Abs(d), angle+warpAngleSouth(x, y))
 	})
 }
 
@@ -217,18 +307,18 @@ func (b *blockBuilder) split(from, to float64, lot func(from, to float64)) {
 
 func (b *blockBuilder) building(x, y, w, d, angle float64) {
 	pos := warp(x, y)
-	if b.blocked(pos, math.Hypot(w, d)/2) {
+	if b.city.nearRamp(pos, math.Hypot(w, d)/2) {
 		return
 	}
 	b.city.Buildings = append(b.city.Buildings, Building{
-		Pos: pos, W: w, D: d, Angle: angle + warpAngle(x, y),
+		Pos: pos, W: w, D: d, Angle: angle,
 		Floors: b.floors(x, y), Style: b.rng.Intn(buildingStyle),
 	})
 }
 
-// blocked reports whether a ramp or the expressway needs this land.
-func (b *blockBuilder) blocked(pos geom.Vec, radius float64) bool {
-	for _, r := range b.city.Roads {
+// nearRamp reports whether a ramp or the expressway needs this land.
+func (c *City) nearRamp(pos geom.Vec, radius float64) bool {
+	for _, r := range c.Roads {
 		if r.Class != Ramp && r.Class != Highway {
 			continue
 		}
@@ -248,6 +338,7 @@ func (b *blockBuilder) floors(x, y float64) int {
 		dx, dy := x-px, y-py
 		return height * math.Exp(-(dx*dx+dy*dy)/(radius*radius))
 	}
-	tall := peak(20, -190, 210, 26) + peak(-60, 80, 170, 13) + peak(330, 420, 150, 11)
+	tall := peak(20, -190, 210, 26) + peak(-60, 80, 170, 13) + peak(330, 420, 150, 11) +
+		peak(730, -370, 120, 9) + peak(-705, 90, 120, 8)
 	return 2 + b.rng.Intn(3) + int(tall*(0.3+0.7*b.rng.Float64()))
 }
