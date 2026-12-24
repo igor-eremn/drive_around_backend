@@ -11,7 +11,7 @@ import (
 	"backend/internal/sim"
 )
 
-const defaultCars = 600
+const defaultCars = 1000
 
 func carCount() int {
 	raw := os.Getenv("CARS")

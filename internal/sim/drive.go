@@ -48,16 +48,14 @@ func (s *Sim) acceleration(c *car) float64 {
 		acc = min(acc, follow(c, wanted, gap, speed, standGap))
 	}
 	if lane.Link >= 0 {
-		if len(c.route) == 1 && c.lane == s.city.Spots[c.spot].Lane {
-			if gap := s.city.Spots[c.spot].S - c.s; gap > -1 {
-				limit := math.Sqrt(2 * 1.3 * max(gap, 0.05))
-				if c.v > limit {
-					acc = min(acc, -comfortable)
-				}
-				acc = min(acc, follow(c, wanted, gap+0.6, 0, 0.3))
-				if gap > 0.4 && c.v < 0.8 && c.side > 2 {
-					acc = max(acc, 0.4) // roll the last metre
-				}
+		if gap, ok := s.toSpot(c); ok {
+			limit := math.Sqrt(2 * 1.3 * max(gap, 0.05))
+			if c.v > limit {
+				acc = min(acc, -comfortable)
+			}
+			acc = min(acc, follow(c, wanted, gap+0.6, 0, 0.3))
+			if gap > 0.4 && c.v < 0.8 && c.side > 2 {
+				acc = max(acc, 0.4) // roll the last metre
 			}
 		} else if c.connector == none {
 			acc = min(acc, follow(c, wanted, left-stopLine, 0, 0.6))
@@ -153,7 +151,7 @@ func (s *Sim) claimJunction(c *car) {
 		}
 		return
 	}
-	if len(c.route) < 2 || left > stopping(c.v, comfortable)+c.v*0.8+6 {
+	if _, parking := s.toSpot(c); parking || left > stopping(c.v, comfortable)+c.v*0.8+6 {
 		return
 	}
 	// Claims are granted in lane order.
@@ -168,6 +166,9 @@ func (s *Sim) claimJunction(c *car) {
 
 	next := s.nextConnector(c)
 	switch {
+	case len(c.route) == 1:
+		// Couldn't reach the curb in time: go around and try again.
+		next = s.detour(c, lane.Connectors[0])
 	case next == none:
 		// In the wrong lane for the turn: go where this lane leads instead.
 		next = s.detour(c, lane.Connectors[c.id%len(lane.Connectors)])

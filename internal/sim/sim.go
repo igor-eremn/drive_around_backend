@@ -17,10 +17,11 @@ const (
 	// Step is the fixed simulation step in seconds.
 	Step = 0.1
 
-	MaxCars = 1200
+	MaxCars = 2000
 
-	dwellMin, dwellSpan = 8.0, 25.0 // seconds parked
-	parkSide            = city.LaneWidth/2 + city.ParkingWidth/2
+	parkSide = city.LaneWidth/2 + city.ParkingWidth/2
+
+	busBayHeight = 0.2 // bays sit level with the sidewalk
 
 	rerouteEvery  = 12.0 // seconds
 	rerouteGain   = 0.8  // a new route must cost less than this share of the old
@@ -39,6 +40,9 @@ type Sim struct {
 	claims  [][]*car // by connector: cars cleared to use it or still on it
 	signals []signal // by node
 	taken   []bool   // by spot
+
+	parking []int   // spots for everyone but buses
+	lines   [][]int // bus lines, as loops of stops
 
 	freeSeconds  []float64 // by link, on an empty road
 	liveSeconds  []float64 // by link, in current traffic
@@ -60,6 +64,15 @@ func New(c *city.City, carCount int) *Sim {
 			s.freeSeconds[i] += junctionDelay
 		}
 	}
+	stops := []int{}
+	for i, spot := range c.Spots {
+		if spot.Bus {
+			stops = append(stops, i)
+		} else {
+			s.parking = append(s.parking, i)
+		}
+	}
+	s.lines = busLines(c, stops)
 	s.reset(carCount)
 	return s
 }
@@ -78,20 +91,28 @@ func (s *Sim) reset(carCount int) {
 	}
 
 	s.cars = make([]*car, carCount)
-	spots := s.rng.Perm(len(s.city.Spots))
+	order := s.rng.Perm(len(s.parking))
+	buses := 0
 	for i := range s.cars {
-		c := &car{id: i, kind: kindFor(i), connector: none, leaving: none, spot: spots[i]}
+		c := &car{id: i, kind: kindFor(i), connector: none, leaving: none, line: none}
+		if c.kind == Bus {
+			c.line = buses % len(s.lines)
+			c.stop = buses / len(s.lines) * 3 // spread buses out along their line
+			buses++
+			c.spot = s.nextStop(c)
+		} else {
+			c.spot = s.parking[order[i-buses]]
+		}
 		c.pace = kinds[c.kind].pace * (0.94 + 0.12*s.rng.Float64())
 		c.lane, c.s, c.side = s.city.Spots[c.spot].Lane, s.city.Spots[c.spot].S, parkSide
 		s.taken[c.spot] = true
-		c.dwellTotal = dwellMin + dwellSpan*s.rng.Float64()
-		c.dwell = c.dwellTotal * s.rng.Float64()
+		c.dwell = s.dwellTime(c) * s.rng.Float64()
 		s.cars[i] = c
 	}
 }
 
 func kindFor(i int) Kind {
-	pick := i * 7 % 10 // spreads the kinds evenly at any car count
+	pick := i * 37 % 100 // spreads the kinds evenly at any car count
 	for k, spec := range kinds {
 		if pick < spec.share {
 			return Kind(k)
@@ -99,6 +120,10 @@ func kindFor(i int) Kind {
 		pick -= spec.share
 	}
 	return 0
+}
+
+func (s *Sim) dwellTime(c *car) float64 {
+	return kinds[c.kind].dwell + kinds[c.kind].spread*s.rng.Float64()
 }
 
 // Advance runs the simulation for a number of steps, unless it is paused.
@@ -182,13 +207,16 @@ func (s *Sim) waitAtSpot(c *car) {
 	s.onLane[c.lane] = slices.Insert(s.onLane[c.lane], at, c)
 }
 
-// planTrip reserves a free spot and routes to it.
+// planTrip reserves a place to stop and routes to it.
 func (s *Sim) planTrip(c *car) bool {
 	here := s.city.Lanes[c.lane].Link
 	for range 8 {
-		spot := s.farther(here, s.rng.Intn(len(s.city.Spots)), s.rng.Intn(len(s.city.Spots)))
+		spot := s.destination(c, here)
+		if spot == none || s.taken[spot] {
+			continue
+		}
 		goal := s.city.Lanes[s.city.Spots[spot].Lane].Link
-		if s.taken[spot] || goal == here {
+		if goal == here {
 			continue
 		}
 		path, ok := s.planner.Find(here, goal, s.seconds())
@@ -200,6 +228,13 @@ func (s *Sim) planTrip(c *car) bool {
 		return true
 	}
 	return false
+}
+
+func (s *Sim) destination(c *car, here int) int {
+	if c.kind == Bus {
+		return s.nextStop(c)
+	}
+	return s.farther(here, s.parking[s.rng.Intn(len(s.parking))], s.parking[s.rng.Intn(len(s.parking))])
 }
 
 // farther prefers longer trips: people walk the short ones.
@@ -218,8 +253,7 @@ func (s *Sim) farther(link, a, b int) int {
 func (s *Sim) finishTrip(c *car) {
 	c.state, c.v, c.acc, c.side, c.sideSpeed = Parked, 0, 0, parkSide, 0
 	c.braking, c.signalling = false, 0
-	c.dwellTotal = dwellMin + dwellSpan*s.rng.Float64()
-	c.dwell = c.dwellTotal
+	c.dwell = s.dwellTime(c)
 	s.leaveLane(c)
 
 	s.trips++
@@ -277,6 +311,14 @@ func (s *Sim) routeCost(path []int) float64 {
 
 // ─── Movement ────────────────────────────────────────────────────────────────
 
+// toSpot is how far ahead the car's parking place is. It is false when the
+// car isn't on the right lane yet, or has driven past.
+func (s *Sim) toSpot(c *car) (float64, bool) {
+	spot := s.city.Spots[c.spot]
+	left := spot.S - c.s
+	return left, len(c.route) == 1 && c.lane == spot.Lane && left > -1
+}
+
 func (s *Sim) leaveLane(c *car) {
 	list := s.onLane[c.lane]
 	i := slices.Index(list, c)
@@ -299,11 +341,9 @@ func (s *Sim) move(c *car) {
 
 	lane := &s.city.Lanes[c.lane]
 	if lane.Link >= 0 {
-		if len(c.route) == 1 && c.lane == s.city.Spots[c.spot].Lane {
-			if left := s.city.Spots[c.spot].S - c.s; left < 0.6 && c.v < 1 {
-				s.finishTrip(c)
-				return
-			}
+		if left, ok := s.toSpot(c); ok && left < 0.6 && c.v < 1 {
+			s.finishTrip(c)
+			return
 		}
 		if c.s >= lane.Path.Len() && c.connector != none {
 			s.enter(c, c.connector, c.s-lane.Path.Len())
@@ -337,10 +377,8 @@ func (s *Sim) release(c *car, connector int) {
 // or easing into one.
 func (s *Sim) drift(c *car) {
 	target := 0.0
-	if len(c.route) == 1 && c.lane == s.city.Spots[c.spot].Lane {
-		if left := s.city.Spots[c.spot].S - c.s; left < 11 {
-			target = parkSide * min(1, (11-left)/9)
-		}
+	if left, ok := s.toSpot(c); ok && left < 11 {
+		target = parkSide * min(1, (11-left)/9)
 	}
 	const sideways = 1.5 // m/s
 	limit := min(sideways, 0.35*c.v+0.05) * Step
@@ -371,6 +409,9 @@ func (s *Sim) pose(c *car) (geom.Vec, float64) {
 		pos, heading = s.poseBehind(c, -center)
 	}
 	pos = pos.Add(geom.Right(heading).Scale(c.side))
+	if c.kind == Bus {
+		pos.Z += busBayHeight * max(0, c.side) / parkSide
+	}
 	if c.sideSpeed != 0 {
 		heading += math.Atan2(c.sideSpeed, max(c.v, 2.5))
 	}

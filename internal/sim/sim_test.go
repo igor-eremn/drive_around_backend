@@ -54,3 +54,46 @@ func TestTrafficKeepsMoving(t *testing.T) {
 	}
 	t.Logf("%d trips in %d minutes", s.trips, minutes)
 }
+
+// Every kind must get around, including buses on their lines and cars that
+// have to change lanes to reach the curb.
+func TestEveryKindFinishesTrips(t *testing.T) {
+	s := New(city.Build(), MaxCars)
+	perLine := map[int]int{}
+	for _, c := range s.cars {
+		if c.kind != Bus {
+			continue
+		}
+		perLine[c.line]++
+		if !s.city.Spots[c.spot].Bus {
+			t.Fatalf("bus %d starts away from a stop", c.id)
+		}
+	}
+	if len(perLine) != lineCount {
+		t.Errorf("buses run on %d of %d lines", len(perLine), lineCount)
+	}
+
+	s = New(s.city, 700)
+	moved := make([]int, len(kinds))
+	parked := make([]bool, len(s.cars))
+	for i := range parked {
+		parked[i] = true
+	}
+	for range int(20 * 60 / Step) {
+		s.step()
+		for i, c := range s.cars {
+			if now := c.state == Parked; now != parked[i] {
+				parked[i] = now
+				if now {
+					moved[c.kind]++
+				}
+			}
+		}
+	}
+	for kind, trips := range moved {
+		if trips == 0 {
+			t.Errorf("no car of kind %d finished a trip", kind)
+		}
+	}
+	t.Logf("trips by kind: %v", moved)
+}

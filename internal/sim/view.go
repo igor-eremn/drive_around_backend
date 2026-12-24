@@ -123,6 +123,7 @@ func (s *Sim) Stats() Stats {
 type Detail struct {
 	ID       int       `json:"id"`
 	Kind     Kind      `json:"kind"`
+	Line     int       `json:"line"` // bus line from 1, or 0
 	Parked   bool      `json:"parked"`
 	Street   string    `json:"street"`
 	Target   string    `json:"target"`
@@ -142,7 +143,7 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 	c := s.cars[id]
 	spot := s.city.Spots[c.spot]
 	d := Detail{
-		ID: id, Kind: c.kind, Parked: c.state == Parked, Speed: math.Round(c.v * 3.6),
+		ID: id, Kind: c.kind, Line: c.line + 1, Parked: c.state == Parked, Speed: math.Round(c.v * 3.6),
 		Target: s.streetName(spot.Lane), Street: s.streetName(c.lane), Waited: math.Round(c.waited), Route: []float64{},
 	}
 	if d.Parked {
