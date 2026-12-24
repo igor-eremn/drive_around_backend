@@ -38,8 +38,8 @@ var classes = map[Class]classSpec{
 	Avenue:    {lanes: 2, speed: 14},
 	Boulevard: {lanes: 3, median: 4, speed: 16},
 	Ring:      {lanes: 2, median: 2, speed: 17},
-	Highway:   {lanes: 2, median: 2, speed: 25},
-	Ramp:      {lanes: 1, speed: 14},
+	Highway:   {lanes: 2, median: 2, speed: 31},
+	Ramp:      {lanes: 1, speed: 17},
 }
 
 const (
@@ -249,7 +249,7 @@ func (n *Network) sizeNodes() {
 	for i := range n.Nodes {
 		node := &n.Nodes[i]
 		if node.Kind == Interchange {
-			node.Radius = 8
+			node.Radius = 3
 		}
 		node.Signal = node.Kind == Crossing && arms[i] >= 3
 	}

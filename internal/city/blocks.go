@@ -107,7 +107,7 @@ func (b *blockBuilder) cell(col, row int) {
 	case row == 3:
 		// The expressway corridor: one row of buildings along each avenue.
 		b.pave(block)
-		b.area(Park, rect{block.x0 + sidewalk, highwayY - 32, block.x1 - sidewalk, highwayY + 32})
+		b.area(Park, rect{block.x0 + sidewalk, block.y0 + sidewalk + 26, block.x1 - sidewalk, block.y1 - sidewalk - 26})
 		b.row(block.x0+sidewalk, block.x1-sidewalk, block.y0+sidewalk, 20, true)
 		b.row(block.x0+sidewalk, block.x1-sidewalk, block.y1-sidewalk, 20, false)
 	default:
@@ -120,7 +120,7 @@ func (b *blockBuilder) pave(r rect) { b.area(Pavement, r) }
 
 // area adds a warped rectangle with rounded corners.
 func (b *blockBuilder) area(kind AreaKind, r rect) {
-	const radius = 7.0
+	const radius = 4.5 // tighter than the junction curbs, so asphalt always reaches the pavement
 	if r.w() < 2*radius || r.h() < 2*radius {
 		return
 	}
