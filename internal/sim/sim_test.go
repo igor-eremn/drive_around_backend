@@ -34,6 +34,7 @@ func check(t *testing.T, s *Sim) {
 }
 
 func TestTrafficKeepsMoving(t *testing.T) {
+	t.Parallel()
 	s := New(city.Build(), 300)
 	const minutes = 20
 	last := 0
@@ -58,6 +59,7 @@ func TestTrafficKeepsMoving(t *testing.T) {
 // Every kind must get around, including buses on their lines and cars that
 // have to change lanes to reach the curb.
 func TestEveryKindFinishesTrips(t *testing.T) {
+	t.Parallel()
 	s := New(city.Build(), MaxCars)
 	perLine := map[int]int{}
 	for _, c := range s.cars {

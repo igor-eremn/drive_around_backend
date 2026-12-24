@@ -87,6 +87,7 @@ type Stats struct {
 	AvgWait  float64 `json:"avgWait"`  // seconds standing still, recent trips
 	AvgSpeed float64 `json:"avgSpeed"` // km/h, driving cars
 	Flow     []int   `json:"flow"`     // by link, percent of free-flow speed
+	Jam      *Jam    `json:"jam"`      // the worst one, if any
 }
 
 func (s *Sim) Stats() Stats {
@@ -116,6 +117,7 @@ func (s *Sim) Stats() Stats {
 	for i, live := range s.liveSeconds {
 		st.Flow[i] = int(100 * s.freeSeconds[i] / live)
 	}
+	st.Jam = s.worstJam()
 	return st
 }
 
@@ -132,6 +134,7 @@ type Detail struct {
 	Seconds  float64   `json:"seconds"`  // until arrival, or until it leaves its spot
 	Waited   float64   `json:"waited"`   // seconds standing still on this trip
 	Route    []float64 `json:"route"`    // flat x, y, z points
+	Jam      *Jam      `json:"jam"`      // the queue it stands in, if any
 }
 
 func (s *Sim) Detail(id int) (Detail, bool) {
@@ -144,7 +147,7 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 	spot := s.city.Spots[c.spot]
 	d := Detail{
 		ID: id, Kind: c.kind, Line: c.line + 1, Parked: c.state == Parked, Speed: math.Round(c.v * 3.6),
-		Target: s.streetName(spot.Lane), Street: s.streetName(c.lane), Waited: math.Round(c.waited), Route: []float64{},
+		Target: s.streetName(spot.Lane), Street: s.streetName(c.lane), Waited: math.Round(c.waited), Route: []float64{}, Jam: s.jamOf(c),
 	}
 	if d.Parked {
 		d.Seconds = math.Ceil(c.dwell)

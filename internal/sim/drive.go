@@ -44,7 +44,7 @@ func (s *Sim) acceleration(c *car) float64 {
 	wanted = max(wanted, 1)
 
 	acc := kinds[c.kind].accel * (1 - math.Pow(c.v/wanted, 4))
-	if gap, speed := s.ahead(c); gap < noLimit {
+	if gap, speed, _ := s.ahead(c); gap < noLimit {
 		acc = min(acc, follow(c, wanted, gap, speed, standGap))
 	}
 	if lane.Link >= 0 {
@@ -64,13 +64,14 @@ func (s *Sim) acceleration(c *car) float64 {
 	return max(-hardest, min(acc, kinds[c.kind].accel))
 }
 
-// ahead returns the gap to the next car on this car's path, and its speed.
-func (s *Sim) ahead(c *car) (float64, float64) {
+// ahead returns the gap to the next car on this car's path, its speed, and
+// the car itself if there is one.
+func (s *Sim) ahead(c *car) (float64, float64, *car) {
 	list := s.onLane[c.lane]
 	for i, other := range list {
 		if other == c {
 			if i > 0 {
-				return list[i-1].tail() - c.s, list[i-1].v
+				return list[i-1].tail() - c.s, list[i-1].v, list[i-1]
 			}
 			break
 		}
@@ -79,6 +80,7 @@ func (s *Sim) ahead(c *car) (float64, float64) {
 	lane := &s.city.Lanes[c.lane]
 	left := lane.Path.Len() - c.s
 	gap, speed := noLimit, 0.0
+	var next *car
 	see := func(on int, base float64) bool {
 		cars := s.onLane[on]
 		if len(cars) == 0 {
@@ -86,14 +88,14 @@ func (s *Sim) ahead(c *car) (float64, float64) {
 		}
 		last := cars[len(cars)-1]
 		if g := base + last.tail(); g < gap {
-			gap, speed = g, last.v
+			gap, speed, next = g, last.v, last
 		}
 		return true
 	}
 
 	if lane.Link < 0 {
 		see(lane.To, left)
-		return gap, speed
+		return gap, speed, next
 	}
 	// A car that has just pulled away may still have its tail in this lane,
 	// whichever way it is turning.
@@ -103,10 +105,10 @@ func (s *Sim) ahead(c *car) (float64, float64) {
 		}
 	}
 	if c.connector != none && !see(c.connector, left) {
-		next := &s.city.Lanes[c.connector]
-		see(next.To, left+next.Path.Len())
+		path := &s.city.Lanes[c.connector]
+		see(path.To, left+path.Path.Len())
 	}
-	return gap, speed
+	return gap, speed, next
 }
 
 // ─── Junctions ───────────────────────────────────────────────────────────────
@@ -136,6 +138,7 @@ func stopping(v, brake float64) float64 { return v * v / (2 * brake) }
 // only when its whole path is free, including room to leave, so cars never
 // stop inside a junction and block it.
 func (s *Sim) claimJunction(c *car) {
+	c.holds("", nil)
 	lane := &s.city.Lanes[c.lane]
 	if lane.Link < 0 {
 		return
@@ -168,41 +171,62 @@ func (s *Sim) claimJunction(c *car) {
 	switch {
 	case len(c.route) == 1:
 		// Couldn't reach the curb in time: go around and try again.
-		next = s.detour(c, lane.Connectors[0])
+		next = s.detour(c, s.openExit(lane, 0))
 	case next == none:
 		// In the wrong lane for the turn: go where this lane leads instead.
-		next = s.detour(c, lane.Connectors[c.id%len(lane.Connectors)])
+		next = s.detour(c, s.openExit(lane, c.id))
 	case c.held > 45 && !s.roomBeyond(c, next):
 		// The street ahead is full. Take any other way that is moving.
 		for _, id := range lane.Connectors {
-			if s.roomBeyond(c, id) {
+			if s.roomBeyond(c, id) && !s.closed[s.city.Lanes[s.city.Lanes[id].To].Link] {
 				next = s.detour(c, id)
 				break
 			}
 		}
 	}
 	if next == none {
+		c.holds(ReasonLane, nil)
 		return
 	}
 	path := &s.city.Lanes[next]
 	if s.city.Nodes[path.Node].Signal && !s.mayPass(c, path, left) {
+		c.holds(ReasonLight, nil)
 		return
 	}
 	for _, id := range path.Conflicts {
 		if len(s.claims[id]) > 0 {
+			c.holds(ReasonCrossing, s.claims[id][0])
 			return
 		}
 	}
 	for _, id := range path.YieldTo {
 		if s.arriving(id) {
+			c.holds(ReasonYield, nil)
 			return
 		}
 	}
 	if !s.roomBeyond(c, next) {
+		var last *car
+		if cars := s.onLane[path.To]; len(cars) > 0 {
+			last = cars[len(cars)-1]
+		}
+		c.holds(ReasonFull, last)
 		return
 	}
 	c.connector = next
 	s.claims[next] = append(s.claims[next], c)
+}
+
+// openExit picks a way out of a lane, avoiding closed streets if it can.
+func (s *Sim) openExit(lane *city.Lane, pick int) int {
+	n := len(lane.Connectors)
+	for i := range n {
+		id := lane.Connectors[(pick+i)%n]
+		if !s.closed[s.city.Lanes[s.city.Lanes[id].To].Link] {
+			return id
+		}
+	}
+	return lane.Connectors[pick%n]
 }
 
 // detour re-plans the trip through a different exit.
@@ -291,7 +315,7 @@ func (s *Sim) considerLaneChange(c *car) {
 		if c.laneCooldown > 0 || left < 70 || c.v < 1.5 {
 			return
 		}
-		gap, speed := s.ahead(c)
+		gap, speed, _ := s.ahead(c)
 		if gap > 45 || speed > lane.Speed*c.pace*0.9 {
 			return
 		}

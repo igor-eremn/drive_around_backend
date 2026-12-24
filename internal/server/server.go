@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,10 +21,22 @@ var speeds = []int{1, 2, 4, 8}
 const minFrame = 50 * time.Millisecond
 
 type Server struct {
-	sim   *sim.Sim
+	mu     sync.Mutex // guards the futures, and keeps both on the same step
+	sim    *sim.Sim
+	other  *sim.Sim // the changed future, or nil
+	change change
+
 	city  message // the same for every client, encoded once
 	hub   hub
 	speed atomic.Int32
+}
+
+// change is what sets the other future apart.
+type change struct {
+	Kind  string `json:"kind"`  // "close" or "avoidJams"
+	Value int    `json:"value"` // a link of the closed street, or 0 or 1
+	Step  int    `json:"step"`  // when the futures split
+	Trips int    `json:"trips"` // finished until then
 }
 
 func New(c *city.City, s *sim.Sim) *Server {
@@ -41,14 +54,21 @@ func (srv *Server) Run() {
 	for {
 		speed := time.Duration(srv.speed.Load())
 		wait := max(step/speed, minFrame)
-		srv.sim.Advance(int(wait * speed / step))
-		srv.hub.broadcast(encodeFrame(srv.sim.Frame()))
+		srv.mu.Lock()
+		futures := srv.futures()
+		for i, s := range futures {
+			s.Advance(int(wait * speed / step))
+			srv.hub.broadcast(encodeFrame(i, s.Frame()))
+		}
+		srv.mu.Unlock()
 
 		if time.Since(lastStats) >= time.Second {
 			lastStats = time.Now()
-			srv.hub.broadcast(jsonMessage("stats", srv.sim.Stats()))
+			for i, s := range futures {
+				srv.hub.broadcast(jsonMessage("stats", inFuture[sim.Stats]{i, s.Stats()}))
+			}
 			for _, c := range srv.hub.all() {
-				srv.sendWatched(c)
+				sendWatched(c, futures)
 			}
 		}
 
@@ -60,25 +80,67 @@ func (srv *Server) Run() {
 	}
 }
 
+// futures lists the simulations now running: the city as it is, then the
+// changed one if there is one. Callers hold the lock.
+func (srv *Server) futures() []*sim.Sim {
+	if srv.other == nil {
+		return []*sim.Sim{srv.sim}
+	}
+	return []*sim.Sim{srv.sim, srv.other}
+}
+
+// inFuture says which future something is about.
+type inFuture[T any] struct {
+	Future int `json:"future"`
+	About  T   `json:"about"`
+}
+
 type state struct {
-	Speed        int  `json:"speed"`
-	Paused       bool `json:"paused"`
-	TrafficAware bool `json:"trafficAware"`
-	Cars         int  `json:"cars"`
-	MaxCars      int  `json:"maxCars"`
+	Speed        int     `json:"speed"`
+	Paused       bool    `json:"paused"`
+	TrafficAware bool    `json:"trafficAware"`
+	Cars         int     `json:"cars"`
+	MaxCars      int     `json:"maxCars"`
+	Split        *change `json:"split"` // null while there is one future
 }
 
 func (srv *Server) state() message {
+	var split *change
+	if srv.other != nil {
+		split = &srv.change
+	}
 	return jsonMessage("state", state{
 		Speed: int(srv.speed.Load()), Paused: srv.sim.Paused(), TrafficAware: srv.sim.TrafficAware(),
-		Cars: srv.sim.CarCount(), MaxCars: sim.MaxCars,
+		Cars: srv.sim.CarCount(), MaxCars: sim.MaxCars, Split: split,
 	})
 }
 
-func (srv *Server) sendWatched(c *client) {
-	if detail, ok := srv.sim.Detail(int(c.watch.Load())); ok {
-		c.push(jsonMessage("car", detail))
+func sendWatched(c *client, futures []*sim.Sim) {
+	for i, s := range futures {
+		if detail, ok := s.Detail(int(c.watch.Load())); ok {
+			c.push(jsonMessage("car", inFuture[sim.Detail]{i, detail}))
+		}
 	}
+}
+
+// split starts a second future with one thing changed.
+func (srv *Server) split(kind string, value int) bool {
+	other := srv.sim.Clone()
+	switch kind {
+	case "close":
+		if !other.Close(value) {
+			return false
+		}
+	case "avoidJams":
+		value = 1
+		if srv.sim.TrafficAware() {
+			value = 0
+		}
+		other.SetTrafficAware(value != 0)
+	}
+	stats := srv.sim.Stats()
+	srv.other, srv.change = other, change{kind, value, srv.sim.Frame().Step, stats.Trips}
+	return true
 }
 
 // ServeWS handles one browser connection.
@@ -90,7 +152,9 @@ func (srv *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	c := newClient(conn)
 	c.push(srv.city)
+	srv.mu.Lock()
 	c.push(srv.state())
+	srv.mu.Unlock()
 	srv.hub.add(c)
 	done := make(chan struct{})
 	defer func() {
@@ -144,22 +208,41 @@ func (srv *Server) handle(c *client, raw []byte) {
 		log.Printf("ignored malformed command: %v", err)
 		return
 	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
 	switch cmd.Type {
 	case "watch":
 		c.watch.Store(int64(cmd.Value))
-		srv.sendWatched(c)
+		sendWatched(c, srv.futures())
 		return
+	case "splitClose":
+		if !srv.split("close", cmd.Value) {
+			c.push(jsonMessage("notice", "That street has to stay open: some places have no other way out."))
+			return
+		}
+	case "splitAvoidJams":
+		srv.split("avoidJams", 0)
+	case "keep": // go on with one future: 0 as it was, 1 changed
+		if cmd.Value == 1 && srv.other != nil {
+			srv.sim = srv.other
+		}
+		srv.other = nil
 	case "speed":
 		if slices.Contains(speeds, cmd.Value) {
 			srv.speed.Store(int32(cmd.Value))
 		}
 	case "paused":
-		srv.sim.SetPaused(cmd.Value != 0)
+		for _, s := range srv.futures() {
+			s.SetPaused(cmd.Value != 0)
+		}
 	case "trafficAware":
+		srv.other = nil
 		srv.sim.SetTrafficAware(cmd.Value != 0)
 	case "cars":
+		srv.other = nil
 		srv.sim.Restart(cmd.Value)
 	case "restart":
+		srv.other = nil
 		srv.sim.Restart(srv.sim.CarCount())
 	default:
 		log.Printf("ignored unknown command %q", cmd.Type)

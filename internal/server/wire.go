@@ -145,6 +145,7 @@ func turns(c *city.City, l city.Link) []int {
 //
 //	u32 step
 //	u16 junctions, u16 cars
+//	u8  future: 0 as it is, 1 changed
 //	u8  per junction: phase<<2 | light
 //	8 bytes per car: i16 x, i16 y (4 cm), u8 z (5 cm), u16 heading, u8 flags
 const (
@@ -152,11 +153,12 @@ const (
 	heightScale   = 20.0
 )
 
-func encodeFrame(f sim.Frame) message {
-	b := make([]byte, 0, 8+len(f.Lights)+8*len(f.Cars))
+func encodeFrame(future int, f sim.Frame) message {
+	b := make([]byte, 0, 9+len(f.Lights)+8*len(f.Cars))
 	b = binary.LittleEndian.AppendUint32(b, uint32(f.Step))
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(f.Lights)))
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(f.Cars)))
+	b = append(b, byte(future))
 	for _, l := range f.Lights {
 		b = append(b, byte(l.Phase)<<2|byte(l.Light))
 	}

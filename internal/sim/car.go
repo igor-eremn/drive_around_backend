@@ -78,6 +78,9 @@ type car struct {
 	held       float64 // standing still without a break
 	braking    bool
 	signalling int8 // -1 left, 1 right
+
+	why Reason // what stops it at the junction ahead, if anything
+	by  *car   // the car in its way there, if any
 }
 
 const none = -1

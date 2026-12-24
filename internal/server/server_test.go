@@ -38,11 +38,11 @@ func TestReadMessage(t *testing.T) {
 func TestEncodeFrame(t *testing.T) {
 	f := sim.Frame{Step: 9, Lights: []sim.LightView{{Phase: 1, Light: sim.Green}},
 		Cars: []sim.CarView{{Pos: geom.Vec{X: -812.4, Y: 600, Z: 8}, Heading: -math.Pi / 2, Flags: sim.FlagBraking}}}
-	b := encodeFrame(f).payload
-	if len(b) != 8+1+8 || b[8] != 1<<2|2 {
+	b := encodeFrame(1, f).payload
+	if len(b) != 9+1+8 || b[8] != 1 || b[9] != 1<<2|2 {
 		t.Fatalf("unexpected layout %v", b)
 	}
-	car := b[9:]
+	car := b[10:]
 	if x := int16(binary.LittleEndian.Uint16(car)); x != -20310 {
 		t.Errorf("x = %d", x)
 	}
@@ -71,5 +71,30 @@ func TestCommands(t *testing.T) {
 		if _, ok := srv.sim.Detail(id); !ok {
 			t.Fatalf("no detail for car %d", id)
 		}
+	}
+}
+
+func TestFutures(t *testing.T) {
+	world := city.Build()
+	srv := New(world, sim.New(world, 50))
+	c := newClient(nil)
+	do := func(raw string) { srv.handle(c, []byte(raw)) }
+
+	do(`{"type":"splitClose","value":-4}`)
+	if srv.other != nil {
+		t.Fatal("split over a street that doesn't exist")
+	}
+	do(`{"type":"splitClose","value":40}`)
+	if srv.other == nil || srv.change.Kind != "close" {
+		t.Fatal("closing a street didn't split the future")
+	}
+	do(`{"type":"keep","value":0}`)
+	if srv.other != nil || !srv.sim.TrafficAware() {
+		t.Fatal("couldn't go back to one future")
+	}
+	do(`{"type":"splitAvoidJams"}`)
+	do(`{"type":"keep","value":1}`)
+	if srv.other != nil || srv.sim.TrafficAware() {
+		t.Fatal("didn't keep the changed future")
 	}
 }

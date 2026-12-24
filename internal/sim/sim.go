@@ -46,9 +46,11 @@ type Sim struct {
 
 	freeSeconds  []float64 // by link, on an empty road
 	liveSeconds  []float64 // by link, in current traffic
+	closed       []bool    // by link
 	trafficAware bool
 
-	rng    *rand.Rand
+	random *source
+	rng    *rand.Rand // draws from random
 	paused bool
 	steps  int
 	trips  int
@@ -57,13 +59,6 @@ type Sim struct {
 
 func New(c *city.City, carCount int) *Sim {
 	s := &Sim{city: c, planner: route.NewPlanner(c.Network), trafficAware: true}
-	s.freeSeconds = make([]float64, len(c.Links))
-	for i, l := range c.Links {
-		s.freeSeconds[i] = l.Length / l.Speed
-		if c.Nodes[l.To].Signal {
-			s.freeSeconds[i] += junctionDelay
-		}
-	}
 	stops := []int{}
 	for i, spot := range c.Spots {
 		if spot.Bus {
@@ -78,11 +73,20 @@ func New(c *city.City, carCount int) *Sim {
 }
 
 func (s *Sim) reset(carCount int) {
-	s.rng = rand.New(rand.NewSource(1))
+	s.random = &source{1}
+	s.rng = rand.New(s.random)
 	s.steps, s.trips, s.waits = 0, 0, nil
 	s.onLane = make([][]*car, len(s.city.Lanes))
 	s.claims = make([][]*car, len(s.city.Lanes))
 	s.taken = make([]bool, len(s.city.Spots))
+	s.closed = make([]bool, len(s.city.Links))
+	s.freeSeconds = make([]float64, len(s.city.Links))
+	for i, l := range s.city.Links {
+		s.freeSeconds[i] = l.Length / l.Speed
+		if s.city.Nodes[l.To].Signal {
+			s.freeSeconds[i] += junctionDelay
+		}
+	}
 	s.liveSeconds = slices.Clone(s.freeSeconds)
 
 	s.signals = make([]signal, len(s.city.Nodes))
@@ -154,8 +158,11 @@ func (s *Sim) step() {
 			s.waitAtSpot(c)
 			continue
 		}
-		if s.trafficAware && (s.steps+c.id)%int(rerouteEvery/Step) == 0 {
-			s.reroute(c)
+		if (s.steps+c.id)%int(rerouteEvery/Step) == 0 {
+			s.avoidClosed(c)
+			if s.trafficAware {
+				s.reroute(c)
+			}
 		}
 		s.considerLaneChange(c)
 		s.claimJunction(c)
@@ -198,7 +205,7 @@ func (s *Sim) waitAtSpot(c *car) {
 		break
 	}
 	old := c.spot
-	if !s.planTrip(c) {
+	if !s.planTrip(c, s.city.Lanes[c.lane].Link) {
 		return
 	}
 	s.taken[old] = false
@@ -207,16 +214,15 @@ func (s *Sim) waitAtSpot(c *car) {
 	s.onLane[c.lane] = slices.Insert(s.onLane[c.lane], at, c)
 }
 
-// planTrip reserves a place to stop and routes to it.
-func (s *Sim) planTrip(c *car) bool {
-	here := s.city.Lanes[c.lane].Link
+// planTrip reserves a place to stop and routes to it from a link.
+func (s *Sim) planTrip(c *car, here int) bool {
 	for range 8 {
 		spot := s.destination(c, here)
 		if spot == none || s.taken[spot] {
 			continue
 		}
 		goal := s.city.Lanes[s.city.Spots[spot].Lane].Link
-		if goal == here {
+		if goal == here || s.closed[goal] {
 			continue
 		}
 		path, ok := s.planner.Find(here, goal, s.seconds())
