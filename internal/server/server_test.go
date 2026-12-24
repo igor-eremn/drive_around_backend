@@ -1,0 +1,75 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"math"
+	"testing"
+
+	"backend/internal/city"
+	"backend/internal/geom"
+	"backend/internal/sim"
+)
+
+func clientFrame(payload []byte) []byte {
+	mask := []byte{1, 2, 3, 4}
+	out := append([]byte{0x81, 0x80 | byte(len(payload))}, mask...)
+	for i, b := range payload {
+		out = append(out, b^mask[i%4])
+	}
+	return out
+}
+
+func TestReadMessage(t *testing.T) {
+	m, err := readMessage(bufio.NewReader(bytes.NewReader(clientFrame([]byte(`{"type":"speed","value":4}`)))))
+	if err != nil || string(m.payload) != `{"type":"speed","value":4}` {
+		t.Fatalf("got %q, %v", m.payload, err)
+	}
+	huge := []byte{0x81, 0xFF, 0, 0, 0, 0, 0x7F, 0, 0, 0}
+	if _, err := readMessage(bufio.NewReader(bytes.NewReader(huge))); err == nil {
+		t.Fatal("accepted an oversized frame")
+	}
+	if _, err := readMessage(bufio.NewReader(bytes.NewReader([]byte{0x81, 0x01, 'x'}))); err == nil {
+		t.Fatal("accepted an unmasked frame")
+	}
+}
+
+func TestEncodeFrame(t *testing.T) {
+	f := sim.Frame{Step: 9, Lights: []sim.LightView{{Phase: 1, Light: sim.Green}},
+		Cars: []sim.CarView{{Pos: geom.Vec{X: -812.4, Y: 600, Z: 8}, Heading: -math.Pi / 2, Flags: sim.FlagBraking}}}
+	b := encodeFrame(f).payload
+	if len(b) != 8+1+8 || b[8] != 1<<2|2 {
+		t.Fatalf("unexpected layout %v", b)
+	}
+	car := b[9:]
+	if x := int16(binary.LittleEndian.Uint16(car)); x != -20310 {
+		t.Errorf("x = %d", x)
+	}
+	if h := binary.LittleEndian.Uint16(car[5:]); h != 49152 {
+		t.Errorf("heading = %d", h)
+	}
+}
+
+// Commands come from the network, so bad ones must change nothing.
+func TestCommands(t *testing.T) {
+	world := city.Build()
+	srv := New(world, sim.New(world, 50))
+	c := newClient(nil)
+	for _, raw := range []string{`{`, `{"type":"speed","value":3}`, `{"type":"nope"}`, `{"type":"watch","value":99999}`} {
+		srv.handle(c, []byte(raw))
+	}
+	if srv.speed.Load() != 1 || srv.sim.CarCount() != 50 {
+		t.Fatal("an invalid command changed the simulation")
+	}
+	srv.handle(c, []byte(`{"type":"cars","value":999999}`))
+	if n := srv.sim.CarCount(); n != sim.MaxCars {
+		t.Fatalf("car count = %d", n)
+	}
+	srv.sim.Advance(600)
+	for id := range 50 {
+		if _, ok := srv.sim.Detail(id); !ok {
+			t.Fatalf("no detail for car %d", id)
+		}
+	}
+}

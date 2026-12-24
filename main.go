@@ -6,45 +6,36 @@ import (
 	"os"
 	"strconv"
 
-	"backend/internal/comms"
+	"backend/internal/city"
+	"backend/internal/server"
+	"backend/internal/sim"
 )
 
-const defaultTickRateHz = 2 // 1 tick per second
+const defaultCars = 600
 
-func loadTickRateHz() int {
-	raw := os.Getenv("TICK_RATE_HZ")
+func carCount() int {
+	raw := os.Getenv("CARS")
 	if raw == "" {
-		return defaultTickRateHz
+		return defaultCars
 	}
-
-	value, err := strconv.Atoi(raw)
-	if err != nil || value <= 0 {
-		log.Printf("invalid TICK_RATE_HZ=%q, using default %d", raw, defaultTickRateHz)
-		return defaultTickRateHz
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > sim.MaxCars {
+		log.Printf("invalid CARS=%q (1 to %d), using %d", raw, sim.MaxCars, defaultCars)
+		return defaultCars
 	}
-
-	return value
+	return n
 }
 
 func main() {
-	hub := comms.NewHub()
-	go hub.Run()
-	grid, intersections, agents, buildings, parkingSpots := comms.CityMap()
-	sim := comms.NewSimulation(grid, agents, intersections, buildings, parkingSpots)
-	tickRateHz := loadTickRateHz()
-	tickController := comms.NewTickController(tickRateHz)
-	go comms.StartTicker(hub, sim, tickController)
-	log.Printf("tick system started at %d Hz", tickRateHz)
+	world := city.Build()
+	srv := server.New(world, sim.New(world, carCount()))
+	go srv.Run()
 
-	mux := http.NewServeMux()
-
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+	http.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
-
-	// WebSocket endpoint for frontend comms context.
-	mux.HandleFunc("/ws", comms.ServeWS(hub, sim, tickController))
+	http.HandleFunc("/ws", srv.ServeWS)
 
 	log.Println("listening on :8080")
-	log.Fatal(http.ListenAndServe(":8080", mux))
+	log.Fatal(http.ListenAndServe(":8080", nil))
 }
