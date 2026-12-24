@@ -1,0 +1,386 @@
+package sim
+
+import (
+	"math"
+
+	"backend/internal/city"
+)
+
+// Driving behaviour. Following distance uses the Intelligent Driver Model, a
+// standard car-following formula.
+const (
+	headway     = 1.1 // seconds kept to the car ahead
+	standGap    = 2.0 // metres when stopped
+	comfortable = 2.4 // m/s² braking
+	hardest     = 7.0
+	stopLine    = 1.0 // metres before the lane end
+	noLimit     = 1e9
+)
+
+// follow is the acceleration that keeps a safe gap to something ahead.
+func follow(c *car, wanted, gap, aheadSpeed, stand float64) float64 {
+	a := kinds[c.kind].accel
+	keep := stand + max(0, c.v*headway+c.v*(c.v-aheadSpeed)/(2*math.Sqrt(a*comfortable)))
+	pull := keep / max(gap, 0.1)
+	return a * (1 - math.Pow(c.v/wanted, 4) - pull*pull)
+}
+
+func (s *Sim) acceleration(c *car) float64 {
+	lane := &s.city.Lanes[c.lane]
+	wanted := lane.Speed * c.pace
+	left := lane.Path.Len() - c.s
+
+	// Slow down in time for a turn or a slower street.
+	limitAhead := func(limit, distance float64) {
+		wanted = min(wanted, math.Sqrt(limit*limit+2*1.7*max(0, distance)))
+	}
+	if lane.Link >= 0 {
+		if next := s.nextConnector(c); next != none {
+			limitAhead(s.city.Lanes[next].Speed*c.pace, left)
+		}
+	} else {
+		limitAhead(s.city.Lanes[lane.To].Speed*c.pace, left)
+	}
+	wanted = max(wanted, 1)
+
+	acc := kinds[c.kind].accel * (1 - math.Pow(c.v/wanted, 4))
+	if gap, speed := s.ahead(c); gap < noLimit {
+		acc = min(acc, follow(c, wanted, gap, speed, standGap))
+	}
+	if lane.Link >= 0 {
+		if len(c.route) == 1 && c.lane == s.city.Spots[c.spot].Lane {
+			if gap := s.city.Spots[c.spot].S - c.s; gap > -1 {
+				limit := math.Sqrt(2 * 1.3 * max(gap, 0.05))
+				if c.v > limit {
+					acc = min(acc, -comfortable)
+				}
+				acc = min(acc, follow(c, wanted, gap+0.6, 0, 0.3))
+				if gap > 0.4 && c.v < 0.8 && c.side > 2 {
+					acc = max(acc, 0.4) // roll the last metre
+				}
+			}
+		} else if c.connector == none {
+			acc = min(acc, follow(c, wanted, left-stopLine, 0, 0.6))
+		}
+	}
+	return max(-hardest, min(acc, kinds[c.kind].accel))
+}
+
+// ahead returns the gap to the next car on this car's path, and its speed.
+func (s *Sim) ahead(c *car) (float64, float64) {
+	list := s.onLane[c.lane]
+	for i, other := range list {
+		if other == c {
+			if i > 0 {
+				return list[i-1].tail() - c.s, list[i-1].v
+			}
+			break
+		}
+	}
+
+	lane := &s.city.Lanes[c.lane]
+	left := lane.Path.Len() - c.s
+	gap, speed := noLimit, 0.0
+	see := func(on int, base float64) bool {
+		cars := s.onLane[on]
+		if len(cars) == 0 {
+			return false
+		}
+		last := cars[len(cars)-1]
+		if g := base + last.tail(); g < gap {
+			gap, speed = g, last.v
+		}
+		return true
+	}
+
+	if lane.Link < 0 {
+		see(lane.To, left)
+		return gap, speed
+	}
+	// A car that has just pulled away may still have its tail in this lane,
+	// whichever way it is turning.
+	for _, id := range lane.Connectors {
+		if cars := s.onLane[id]; len(cars) > 0 && cars[len(cars)-1].tail() < 0 {
+			see(id, left)
+		}
+	}
+	if c.connector != none && !see(c.connector, left) {
+		next := &s.city.Lanes[c.connector]
+		see(next.To, left+next.Path.Len())
+	}
+	return gap, speed
+}
+
+// ─── Junctions ───────────────────────────────────────────────────────────────
+
+// nextConnector is the junction path from this lane toward the next link, or
+// none if the lane doesn't go there.
+func (s *Sim) nextConnector(c *car) int {
+	if c.connector != none {
+		return c.connector
+	}
+	if len(c.route) < 2 {
+		return none
+	}
+	for _, id := range s.city.Lanes[c.lane].Connectors {
+		if s.city.Lanes[s.city.Lanes[id].To].Link == c.route[1] {
+			return id
+		}
+	}
+	return none
+}
+
+func (s *Sim) incoming(node int) []int { return s.city.ConnectorsAt(node) }
+
+func stopping(v, brake float64) float64 { return v * v / (2 * brake) }
+
+// claimJunction clears a car to enter the junction ahead. A car holds a claim
+// only when its whole path is free, including room to leave, so cars never
+// stop inside a junction and block it.
+func (s *Sim) claimJunction(c *car) {
+	lane := &s.city.Lanes[c.lane]
+	if lane.Link < 0 {
+		return
+	}
+	left := lane.Path.Len() - c.s
+
+	if c.connector != none {
+		// Hand the claim back if the light changed and there is time to stop.
+		next := &s.city.Lanes[c.connector]
+		if s.city.Nodes[next.Node].Signal && !s.mayPass(c, next, left) && left > stopping(c.v, 4)+stopLine {
+			s.release(c, c.connector)
+			c.connector = none
+		}
+		return
+	}
+	if len(c.route) < 2 || left > stopping(c.v, comfortable)+c.v*0.8+6 {
+		return
+	}
+	// Claims are granted in lane order.
+	for i, other := range s.onLane[c.lane] {
+		if other == c {
+			if i > 0 && s.onLane[c.lane][i-1].connector == none {
+				return
+			}
+			break
+		}
+	}
+
+	next := s.nextConnector(c)
+	switch {
+	case next == none:
+		// In the wrong lane for the turn: go where this lane leads instead.
+		next = s.detour(c, lane.Connectors[c.id%len(lane.Connectors)])
+	case c.held > 45 && !s.roomBeyond(c, next):
+		// The street ahead is full. Take any other way that is moving.
+		for _, id := range lane.Connectors {
+			if s.roomBeyond(c, id) {
+				next = s.detour(c, id)
+				break
+			}
+		}
+	}
+	if next == none {
+		return
+	}
+	path := &s.city.Lanes[next]
+	if s.city.Nodes[path.Node].Signal && !s.mayPass(c, path, left) {
+		return
+	}
+	for _, id := range path.Conflicts {
+		if len(s.claims[id]) > 0 {
+			return
+		}
+	}
+	for _, id := range path.YieldTo {
+		if s.arriving(id) {
+			return
+		}
+	}
+	if !s.roomBeyond(c, next) {
+		return
+	}
+	c.connector = next
+	s.claims[next] = append(s.claims[next], c)
+}
+
+// detour re-plans the trip through a different exit.
+func (s *Sim) detour(c *car, connector int) int {
+	link := s.city.Lanes[s.city.Lanes[connector].To].Link
+	path, ok := s.planner.Find(link, c.route[len(c.route)-1], s.seconds())
+	if !ok {
+		return none
+	}
+	c.route = append([]int{c.route[0]}, path...)
+	return connector
+}
+
+func (s *Sim) mayPass(c *car, path *city.Lane, left float64) bool {
+	switch s.signals[path.Node].show(path.Phase) {
+	case Green:
+		return true
+	case Yellow:
+		// Too late to stop, or a left turn that waited for its gap.
+		return left < stopping(c.v, 3)+stopLine || (path.Turn == city.Left && left < 4)
+	default:
+		return false
+	}
+}
+
+// arriving reports whether a car with priority is about to take a connector.
+func (s *Sim) arriving(connector int) bool {
+	path := &s.city.Lanes[connector]
+	if s.signals[path.Node].show(path.Phase) != Green {
+		return false
+	}
+	for _, other := range s.onLane[path.From] {
+		left := s.city.Lanes[path.From].Path.Len() - other.s
+		if left > 60 {
+			break
+		}
+		if other.v > 1 && left/other.v < 4 && s.nextConnector(other) == connector {
+			return true
+		}
+	}
+	return false
+}
+
+// roomBeyond reports whether the car fits on the lane after the connector,
+// counting others already cleared to go there.
+func (s *Sim) roomBeyond(c *car, connector int) bool {
+	to := s.city.Lanes[connector].To
+	room := s.city.Lanes[to].Path.Len()
+	if cars := s.onLane[to]; len(cars) > 0 {
+		last := cars[len(cars)-1]
+		room = last.tail()
+		if last.v > 4 {
+			room += last.v * 2
+		}
+	}
+	for _, id := range s.incoming(s.city.Lanes[connector].Node) {
+		if s.city.Lanes[id].To != to {
+			continue
+		}
+		for _, other := range s.claims[id] {
+			if other.lane != to {
+				room -= other.length() + standGap
+			}
+		}
+	}
+	return room > c.length()+standGap
+}
+
+// ─── Lane changes ────────────────────────────────────────────────────────────
+
+// considerLaneChange moves a car over when its route needs another lane, or
+// when the lane beside it is clearly faster.
+func (s *Sim) considerLaneChange(c *car) {
+	lane := &s.city.Lanes[c.lane]
+	if lane.Link < 0 || c.connector != none || c.side > 0.1 || c.side < -0.1 {
+		return
+	}
+	link := &s.city.Links[lane.Link]
+	if len(link.Lanes) < 2 || c.s < 14 {
+		return
+	}
+	left := lane.Path.Len() - c.s
+
+	need := s.lanesToMove(c, link, lane.Index)
+	if need == 0 {
+		if c.laneCooldown > 0 || left < 70 || c.v < 1.5 {
+			return
+		}
+		gap, speed := s.ahead(c)
+		if gap > 45 || speed > lane.Speed*c.pace*0.9 {
+			return
+		}
+		here := follow(c, lane.Speed*c.pace, gap, speed, standGap)
+		for _, to := range []int{lane.Index - 1, lane.Index + 1} {
+			if to < 0 || to >= len(link.Lanes) || s.lanesToMove(c, link, to) != 0 {
+				continue
+			}
+			if there, ok := s.gapIn(c, link.Lanes[to], 1); ok && there > here+0.5 {
+				s.changeLane(c, link.Lanes[to], to-lane.Index)
+				return
+			}
+		}
+		return
+	}
+
+	step := 1
+	if need < 0 {
+		step = -1
+	}
+	if left < 220 {
+		c.signalling = int8(step)
+	}
+	// The closer the turn, the smaller the gap a driver accepts.
+	urgency := max(0.35, min(1, left/150))
+	if _, ok := s.gapIn(c, link.Lanes[lane.Index+step], urgency); ok {
+		s.changeLane(c, link.Lanes[lane.Index+step], step)
+	}
+}
+
+// lanesToMove is how many lanes right (or left, if negative) the car must go
+// to follow its route.
+func (s *Sim) lanesToMove(c *car, link *city.Link, index int) int {
+	if len(c.route) == 1 {
+		return len(link.Lanes) - 1 - index // parking is on the right
+	}
+	best := 0
+	found := false
+	for i, id := range link.Lanes {
+		for _, next := range s.city.Lanes[id].Connectors {
+			if s.city.Lanes[s.city.Lanes[next].To].Link == c.route[1] {
+				if d := i - index; !found || abs(d) < abs(best) {
+					best, found = d, true
+				}
+			}
+		}
+	}
+	return best
+}
+
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+// gapIn checks whether the car fits into another lane, and returns how it
+// could accelerate there. care scales the space it wants.
+func (s *Sim) gapIn(c *car, lane int, care float64) (float64, bool) {
+	acc := kinds[c.kind].accel
+	for _, other := range s.onLane[lane] {
+		if other.s >= c.s {
+			gap := other.tail() - c.s
+			if gap < standGap*care+max(0, c.v-other.v)*1.5 {
+				return 0, false
+			}
+			acc = follow(c, s.city.Lanes[lane].Speed*c.pace, gap, other.v, standGap)
+			continue
+		}
+		gap := c.tail() - other.s
+		return acc, gap > standGap*care+other.v*0.5*care+max(0, other.v-c.v)*1.5
+	}
+	return acc, true
+}
+
+func (s *Sim) changeLane(c *car, to, direction int) {
+	s.leaveLane(c)
+	list := s.onLane[to]
+	at := 0
+	for at < len(list) && list[at].s >= c.s {
+		at++
+	}
+	list = append(list, nil)
+	copy(list[at+1:], list[at:])
+	list[at] = c
+	s.onLane[to] = list
+
+	c.lane = to
+	c.side = -float64(direction) * city.LaneWidth
+	c.laneCooldown = 5
+	c.signalling = int8(direction)
+}
