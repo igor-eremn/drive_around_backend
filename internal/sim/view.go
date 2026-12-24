@@ -3,6 +3,7 @@ package sim
 import (
 	"math"
 
+	"backend/internal/city"
 	"backend/internal/geom"
 )
 
@@ -149,33 +150,54 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 		return d, true
 	}
 
-	add := func(p geom.Path, from, to float64) {
-		for s := from; s < to; s += 6 {
-			v := p.At(s)
+	// Follow the lanes the car is likely to use, easing across where the lane
+	// it arrives in isn't the one it leaves by.
+	add := func(in, out geom.Path, from, to float64) {
+		for at := from; at < to; at += 5 {
+			v := in.At(at).Lerp(out.At(at), min(1, (at-from)/60))
 			d.Route = append(d.Route, math.Round(v.X*10)/10, math.Round(v.Y*10)/10, math.Round(v.Z*10)/10)
 		}
 		d.Distance += max(0, to-from)
 	}
-	lane := &s.city.Lanes[c.lane]
-	links := c.route
-	if lane.Link < 0 {
-		add(lane.Path, c.s, lane.Path.Len())
+	lane := c.lane
+	if l := &s.city.Lanes[lane]; l.Link < 0 {
+		add(l.Path, l.Path, c.s, l.Path.Len())
+		lane = l.To
 	}
-	for i, link := range links {
-		l := &s.city.Links[link]
-		path := s.city.Lanes[l.Lanes[len(l.Lanes)/2]].Path
-		from, to := 0.0, path.Len()
-		if i == 0 && lane.Link == link {
-			path, from = lane.Path, c.s
+	for i, link := range c.route {
+		in := s.city.Lanes[lane].Path
+		from, to := 0.0, in.Len()
+		if lane == c.lane {
+			from = c.s
 		}
-		if i == len(links)-1 {
-			path, to = s.city.Lanes[spot.Lane].Path, spot.S
+		if i == len(c.route)-1 {
+			to = spot.S
+			add(in, s.city.Lanes[spot.Lane].Path, from, to)
+		} else {
+			next := s.connectorTo(lane, link, c.route[i+1])
+			add(in, s.city.Lanes[next.From].Path, from, to)
+			add(next.Path, next.Path, 0, next.Path.Len())
+			lane = next.To
 		}
-		add(path, from, to)
-		d.Seconds += s.liveSeconds[link] * max(0, to-from) / path.Len()
+		d.Seconds += s.liveSeconds[link] * max(0, to-from) / in.Len()
 	}
 	d.Distance, d.Seconds = math.Round(d.Distance), math.Round(d.Seconds)
 	return d, true
+}
+
+// connectorTo finds the junction path between two links, leaving from the
+// given lane if it goes there and from the nearest one that does otherwise.
+func (s *Sim) connectorTo(lane, link, next int) *city.Lane {
+	var best *city.Lane
+	for _, from := range s.city.Links[link].Lanes {
+		for _, id := range s.city.Lanes[from].Connectors {
+			l := &s.city.Lanes[id]
+			if s.city.Lanes[l.To].Link == next && (best == nil || abs(from-lane) < abs(best.From-lane)) {
+				best = l
+			}
+		}
+	}
+	return best // routes only use links that connect
 }
 
 func (s *Sim) streetName(lane int) string {

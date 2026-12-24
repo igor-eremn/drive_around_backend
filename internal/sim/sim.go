@@ -24,7 +24,7 @@ const (
 
 	rerouteEvery  = 12.0 // seconds
 	rerouteGain   = 0.8  // a new route must cost less than this share of the old
-	junctionDelay = 6.0  // seconds a route expects to lose per traffic light
+	junctionDelay = 10.0 // seconds a route expects to lose per traffic light
 	recentTrips   = 100
 )
 
@@ -186,7 +186,7 @@ func (s *Sim) waitAtSpot(c *car) {
 func (s *Sim) planTrip(c *car) bool {
 	here := s.city.Lanes[c.lane].Link
 	for range 8 {
-		spot := s.rng.Intn(len(s.city.Spots))
+		spot := s.farther(here, s.rng.Intn(len(s.city.Spots)), s.rng.Intn(len(s.city.Spots)))
 		goal := s.city.Lanes[s.city.Spots[spot].Lane].Link
 		if s.taken[spot] || goal == here {
 			continue
@@ -200,6 +200,19 @@ func (s *Sim) planTrip(c *car) bool {
 		return true
 	}
 	return false
+}
+
+// farther prefers longer trips: people walk the short ones.
+func (s *Sim) farther(link, a, b int) int {
+	from := s.city.Nodes[s.city.Links[link].To].Pos
+	at := func(spot int) float64 {
+		lane := s.city.Lanes[s.city.Spots[spot].Lane]
+		return lane.Path.At(0).Dist(from)
+	}
+	if at(a) > at(b) {
+		return a
+	}
+	return b
 }
 
 func (s *Sim) finishTrip(c *car) {
