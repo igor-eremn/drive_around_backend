@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"math"
 	"testing"
 
@@ -96,5 +97,21 @@ func TestFutures(t *testing.T) {
 	do(`{"type":"keep","value":1}`)
 	if srv.other != nil || srv.sim.TrafficAware() {
 		t.Fatal("didn't keep the changed future")
+	}
+}
+
+func TestCloseAndReopen(t *testing.T) {
+	world := city.Build()
+	srv := New(world, sim.New(world, 50))
+	c := newClient(nil)
+	srv.handle(c, []byte(`{"type":"close","value":99999}`))
+	srv.handle(c, []byte(`{"type":"close","value":40,"after":-5,"lasting":600}`))
+	got := srv.sim.Stats().Closures
+	if len(got) != 1 || got[0].State == sim.Planned || got[0].Ends != 600 {
+		t.Fatalf("closures: %+v", got)
+	}
+	srv.handle(c, []byte(fmt.Sprintf(`{"type":"reopen","value":%d}`, got[0].ID)))
+	if left := srv.sim.Stats().Closures; len(left) != 0 {
+		t.Fatalf("still closed: %+v", left)
 	}
 }

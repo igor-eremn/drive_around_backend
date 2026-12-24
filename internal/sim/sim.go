@@ -47,6 +47,7 @@ type Sim struct {
 	freeSeconds  []float64 // by link, on an empty road
 	liveSeconds  []float64 // by link, in current traffic
 	closed       []bool    // by link
+	closures     []closure
 	trafficAware bool
 
 	random *source
@@ -79,13 +80,10 @@ func (s *Sim) reset(carCount int) {
 	s.onLane = make([][]*car, len(s.city.Lanes))
 	s.claims = make([][]*car, len(s.city.Lanes))
 	s.taken = make([]bool, len(s.city.Spots))
-	s.closed = make([]bool, len(s.city.Links))
+	s.closed, s.closures = make([]bool, len(s.city.Links)), nil
 	s.freeSeconds = make([]float64, len(s.city.Links))
-	for i, l := range s.city.Links {
-		s.freeSeconds[i] = l.Length / l.Speed
-		if s.city.Nodes[l.To].Signal {
-			s.freeSeconds[i] += junctionDelay
-		}
+	for i := range s.city.Links {
+		s.freeSeconds[i] = s.emptyRoad(i)
 	}
 	s.liveSeconds = slices.Clone(s.freeSeconds)
 
@@ -113,6 +111,15 @@ func (s *Sim) reset(carCount int) {
 		c.dwell = s.dwellTime(c) * s.rng.Float64()
 		s.cars[i] = c
 	}
+}
+
+// emptyRoad is how long a link takes without traffic.
+func (s *Sim) emptyRoad(link int) float64 {
+	l := s.city.Links[link]
+	if s.city.Nodes[l.To].Signal {
+		return l.Length/l.Speed + junctionDelay
+	}
+	return l.Length / l.Speed
 }
 
 func kindFor(i int) Kind {
@@ -151,6 +158,7 @@ func (s *Sim) step() {
 	}
 	if s.steps%10 == 0 {
 		s.measureTraffic()
+		s.tendClosures()
 	}
 
 	for _, c := range s.cars {
@@ -184,7 +192,7 @@ func (s *Sim) step() {
 
 func (s *Sim) waitAtSpot(c *car) {
 	c.dwell -= Step
-	if c.dwell > 0 {
+	if c.dwell > 0 && !s.closed[s.city.Lanes[c.lane].Link] {
 		return
 	}
 	c.dwell = 0

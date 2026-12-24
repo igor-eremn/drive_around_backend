@@ -124,12 +124,12 @@ func sendWatched(c *client, futures []*sim.Sim) {
 }
 
 // split starts a second future with one thing changed.
-func (srv *Server) split(kind string, value int) bool {
+func (srv *Server) split(kind string, value int) error {
 	other := srv.sim.Clone()
 	switch kind {
 	case "close":
-		if !other.Close(value) {
-			return false
+		if err := other.ScheduleClosure(value, false, 0, 0); err != nil {
+			return err
 		}
 	case "avoidJams":
 		value = 1
@@ -140,7 +140,7 @@ func (srv *Server) split(kind string, value int) bool {
 	}
 	stats := srv.sim.Stats()
 	srv.other, srv.change = other, change{kind, value, srv.sim.Frame().Step, stats.Trips}
-	return true
+	return nil
 }
 
 // ServeWS handles one browser connection.
@@ -200,7 +200,14 @@ func (srv *Server) read(c *client, br *bufio.Reader) {
 type command struct {
 	Type  string `json:"type"`
 	Value int    `json:"value"`
+
+	// Only for "close".
+	Whole   bool `json:"whole"`
+	After   int  `json:"after"`   // seconds until it starts
+	Lasting int  `json:"lasting"` // seconds, or 0 until it is reopened
 }
+
+func clampSeconds(n int) int { return max(0, min(n, 24*60*60)) }
 
 func (srv *Server) handle(c *client, raw []byte) {
 	var cmd command
@@ -216,17 +223,30 @@ func (srv *Server) handle(c *client, raw []byte) {
 		sendWatched(c, srv.futures())
 		return
 	case "splitClose":
-		if !srv.split("close", cmd.Value) {
-			c.push(jsonMessage("notice", "That street has to stay open: some places have no other way out."))
+		if err := srv.split("close", cmd.Value); err != nil {
+			c.push(jsonMessage("notice", err.Error()))
 			return
 		}
 	case "splitAvoidJams":
-		srv.split("avoidJams", 0)
+		_ = srv.split("avoidJams", 0) // always possible
 	case "keep": // go on with one future: 0 as it was, 1 changed
 		if cmd.Value == 1 && srv.other != nil {
 			srv.sim = srv.other
 		}
 		srv.other = nil
+	case "close", "reopen":
+		srv.other = nil
+		var err error
+		if cmd.Type == "close" {
+			err = srv.sim.ScheduleClosure(cmd.Value, cmd.Whole, clampSeconds(cmd.After), clampSeconds(cmd.Lasting))
+		} else {
+			err = srv.sim.Reopen(cmd.Value)
+		}
+		if err != nil {
+			c.push(jsonMessage("notice", err.Error()))
+			return
+		}
+		srv.hub.broadcast(jsonMessage("stats", inFuture[sim.Stats]{0, srv.sim.Stats()}))
 	case "speed":
 		if slices.Contains(speeds, cmd.Value) {
 			srv.speed.Store(int32(cmd.Value))

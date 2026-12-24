@@ -23,7 +23,7 @@ Each package only uses the ones above it.
 | `internal/geom` | Points, headings, and paths sampled by distance |
 | `internal/city` | Builds the static world: roads, lanes, junctions, parking, bus stops, buildings |
 | `internal/route` | A\* over the road network |
-| `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `future.go` copies the city and closes streets |
+| `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `closure.go` closes and reopens streets, `future.go` copies the city |
 | `internal/server` | Clock, message encoding, WebSocket |
 
 To change the city, edit the tables at the top of [internal/city/plan.go](internal/city/plan.go):
@@ -38,6 +38,6 @@ go vet ./... && go test ./...
 They check that every lane leads somewhere and every street can be reached, that A\* finds the
 fastest route, that no two cars overlap or cross paths in a junction during 20 simulated minutes,
 that every kind of vehicle finishes trips, that a copied city goes on
-identically, that nobody drives into a closed street, that jams lead to a real cause, that sidewalks stay clear, and that malformed network input is rejected.
+identically, that scheduled closures empty the street, keep it empty and never cut the city apart, that jams lead to a real cause, that sidewalks stay clear, and that malformed network input is rejected.
 
 `extractions/` holds notes from the first, tile-based version. They are history, not documentation.

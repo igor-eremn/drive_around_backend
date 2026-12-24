@@ -171,10 +171,10 @@ func (s *Sim) claimJunction(c *car) {
 	switch {
 	case len(c.route) == 1:
 		// Couldn't reach the curb in time: go around and try again.
-		next = s.detour(c, s.openExit(lane, 0))
+		next = s.leaveBy(c, lane, 0)
 	case next == none:
 		// In the wrong lane for the turn: go where this lane leads instead.
-		next = s.detour(c, s.openExit(lane, c.id))
+		next = s.leaveBy(c, lane, c.id)
 	case c.held > 45 && !s.roomBeyond(c, next):
 		// The street ahead is full. Take any other way that is moving.
 		for _, id := range lane.Connectors {
@@ -217,7 +217,24 @@ func (s *Sim) claimJunction(c *car) {
 	s.claims[next] = append(s.claims[next], c)
 }
 
-// openExit picks a way out of a lane, avoiding closed streets if it can.
+// leaveBy sends a car out through its lane, or returns none if every way out of
+// the lane is closed. Then the car has to change lanes first.
+func (s *Sim) leaveBy(c *car, lane *city.Lane, pick int) int {
+	if exit := s.openExit(lane, pick); exit != none {
+		return s.detour(c, exit)
+	}
+	if len(c.route) == 1 {
+		for _, beside := range s.city.Links[lane.Link].Lanes {
+			if exit := s.openExit(&s.city.Lanes[beside], pick); exit != none {
+				s.detour(c, exit)
+				break
+			}
+		}
+	}
+	return none
+}
+
+// openExit picks a way out of a lane that isn't closed, or returns none.
 func (s *Sim) openExit(lane *city.Lane, pick int) int {
 	n := len(lane.Connectors)
 	for i := range n {
@@ -226,7 +243,7 @@ func (s *Sim) openExit(lane *city.Lane, pick int) int {
 			return id
 		}
 	}
-	return lane.Connectors[pick%n]
+	return none
 }
 
 // detour re-plans the trip through a different exit.

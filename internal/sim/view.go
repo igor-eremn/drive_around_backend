@@ -86,8 +86,10 @@ type Stats struct {
 	Trips    int     `json:"trips"`
 	AvgWait  float64 `json:"avgWait"`  // seconds standing still, recent trips
 	AvgSpeed float64 `json:"avgSpeed"` // km/h, driving cars
-	Flow     []int   `json:"flow"`     // by link, percent of free-flow speed
+	Flow     []int   `json:"flow"`     // by link, percent of free-flow speed, or -1 if closed
 	Jam      *Jam    `json:"jam"`      // the worst one, if any
+
+	Closures []ClosureView `json:"closures"`
 }
 
 func (s *Sim) Stats() Stats {
@@ -116,8 +118,23 @@ func (s *Sim) Stats() Stats {
 	}
 	for i, live := range s.liveSeconds {
 		st.Flow[i] = int(100 * s.freeSeconds[i] / live)
+		if s.closed[i] {
+			st.Flow[i] = -1
+		}
 	}
 	st.Jam = s.worstJam()
+	st.Closures = make([]ClosureView, len(s.closures))
+	for i, c := range s.closures {
+		v := ClosureView{ID: c.id, Links: c.links, State: c.state, Ends: -1, Street: s.city.Roads[s.city.Links[c.id].Road].Name, Blocks: c.blocks, Of: c.of,
+			Starts: int(float64(max(0, c.starts-s.steps)) * Step)}
+		if c.ends != never {
+			v.Ends = int(float64(c.ends-s.steps) * Step)
+		}
+		if c.state == Clearing {
+			v.Inside = s.inside(c.links)
+		}
+		st.Closures[i] = v
+	}
 	return st
 }
 
@@ -183,7 +200,11 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 			add(next.Path, next.Path, 0, next.Path.Len())
 			lane = next.To
 		}
-		d.Seconds += s.liveSeconds[link] * max(0, to-from) / in.Len()
+		seconds := s.liveSeconds[link]
+		if s.closed[link] {
+			seconds = s.emptyRoad(link) // it is on its way out
+		}
+		d.Seconds += seconds * max(0, to-from) / in.Len()
 	}
 	d.Distance, d.Seconds = math.Round(d.Distance), math.Round(d.Seconds)
 	return d, true

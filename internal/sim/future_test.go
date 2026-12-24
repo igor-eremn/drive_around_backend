@@ -36,7 +36,7 @@ func TestClosedStreetEmptiesAndTrafficGoesOn(t *testing.T) {
 	run(a, 5)
 	for _, pick := range []int{40, 150, 260} {
 		s := a.Clone()
-		for !s.Close(pick) {
+		for s.ScheduleClosure(pick, false, 0, 0) != nil {
 			pick++
 		}
 		if a.closed[pick] {
