@@ -19,7 +19,7 @@ type wireCity struct {
 	Areas     []wireArea     `json:"areas"`
 	Buildings [][7]float64   `json:"buildings"` // x, y, w, d, angle, floors, style
 	Spots     [][3]float64   `json:"spots"`     // x, y, heading
-	Kinds     []sim.Kind     `json:"kinds"`     // vehicle kind by car id, up to MaxCars
+	Kinds     []int          `json:"kinds"`     // vehicle kind by car id, up to MaxCars
 }
 
 type wireRiver struct {
@@ -70,7 +70,10 @@ func flat(pts []geom.Vec) []float64 {
 }
 
 func encodeCity(c *city.City, kinds []sim.Kind) wireCity {
-	w := wireCity{River: wireRiver{flat(c.River.Pts), c.RiverWidth}, Kinds: kinds}
+	w := wireCity{River: wireRiver{flat(c.River.Pts), c.RiverWidth}}
+	for _, k := range kinds { // a []uint8 would be encoded as base64
+		w.Kinds = append(w.Kinds, int(k))
+	}
 	for _, n := range c.Nodes {
 		w.Junctions = append(w.Junctions, wireJunction{n.ID, flat(n.Outline), n.Signal})
 	}
