@@ -50,16 +50,19 @@ type Sim struct {
 	closures     []closure
 	trafficAware bool
 
-	random *source
-	rng    *rand.Rand // draws from random
+	seed    uint64
+	control Controller
+	tally   tally
+
 	paused bool
 	steps  int
 	trips  int
 	waits  []float64
 }
 
-func New(c *city.City, carCount int) *Sim {
-	s := &Sim{city: c, planner: route.NewPlanner(c.Network), trafficAware: true}
+// New starts a city. The same seed always gives the same traffic.
+func New(c *city.City, carCount int, seed uint64) *Sim {
+	s := &Sim{seed: seed, control: Timer{Green: 18}, city: c, planner: route.NewPlanner(c.Network), trafficAware: true}
 	stops := []int{}
 	for i, spot := range c.Spots {
 		if spot.Bus {
@@ -74,9 +77,7 @@ func New(c *city.City, carCount int) *Sim {
 }
 
 func (s *Sim) reset(carCount int) {
-	s.random = &source{1}
-	s.rng = rand.New(s.random)
-	s.steps, s.trips, s.waits = 0, 0, nil
+	s.steps, s.trips, s.waits, s.tally = 0, 0, nil, tally{}
 	s.onLane = make([][]*car, len(s.city.Lanes))
 	s.claims = make([][]*car, len(s.city.Lanes))
 	s.taken = make([]bool, len(s.city.Spots))
@@ -89,14 +90,14 @@ func (s *Sim) reset(carCount int) {
 
 	s.signals = make([]signal, len(s.city.Nodes))
 	for i := range s.signals {
-		s.signals[i] = newSignal(i)
+		s.signals[i] = signal{phase: i % phases, light: Green}
 	}
 
 	s.cars = make([]*car, carCount)
-	order := s.rng.Perm(len(s.parking))
+	order := rand.New(&source{s.seed}).Perm(len(s.parking))
 	buses := 0
 	for i := range s.cars {
-		c := &car{id: i, kind: kindFor(i), connector: none, leaving: none, line: none}
+		c := &car{id: i, kind: kindFor(i), connector: none, leaving: none, line: none, random: tripSource(s.seed, i, 0)}
 		if c.kind == Bus {
 			c.line = buses % len(s.lines)
 			c.stop = buses / len(s.lines) * 3 // spread buses out along their line
@@ -105,10 +106,10 @@ func (s *Sim) reset(carCount int) {
 		} else {
 			c.spot = s.parking[order[i-buses]]
 		}
-		c.pace = kinds[c.kind].pace * (0.94 + 0.12*s.rng.Float64())
+		c.pace = kinds[c.kind].pace * (0.94 + 0.12*c.random.float())
 		c.lane, c.s, c.side = s.city.Spots[c.spot].Lane, s.city.Spots[c.spot].S, parkSide
 		s.taken[c.spot] = true
-		c.dwell = s.dwellTime(c) * s.rng.Float64()
+		c.dwell = dwellTime(c) * c.random.float()
 		s.cars[i] = c
 	}
 }
@@ -133,8 +134,8 @@ func kindFor(i int) Kind {
 	return 0
 }
 
-func (s *Sim) dwellTime(c *car) float64 {
-	return kinds[c.kind].dwell + kinds[c.kind].spread*s.rng.Float64()
+func dwellTime(c *car) float64 {
+	return kinds[c.kind].dwell + kinds[c.kind].spread*c.random.float()
 }
 
 // Advance runs the simulation for a number of steps, unless it is paused.
@@ -151,11 +152,7 @@ func (s *Sim) Advance(steps int) {
 
 func (s *Sim) step() {
 	s.steps++
-	for i := range s.signals {
-		if s.city.Nodes[i].Signal {
-			s.signals[i].step(Step)
-		}
-	}
+	s.stepSignals()
 	if s.steps%10 == 0 {
 		s.measureTraffic()
 		s.tendClosures()
@@ -248,7 +245,7 @@ func (s *Sim) destination(c *car, here int) int {
 	if c.kind == Bus {
 		return s.nextStop(c)
 	}
-	return s.farther(here, s.parking[s.rng.Intn(len(s.parking))], s.parking[s.rng.Intn(len(s.parking))])
+	return s.farther(here, c.random.pick(s.parking), c.random.pick(s.parking))
 }
 
 // farther prefers longer trips: people walk the short ones.
@@ -267,10 +264,13 @@ func (s *Sim) farther(link, a, b int) int {
 func (s *Sim) finishTrip(c *car) {
 	c.state, c.v, c.acc, c.side, c.sideSpeed = Parked, 0, 0, parkSide, 0
 	c.braking, c.signalling = false, 0
-	c.dwell = s.dwellTime(c)
+	c.finished++
+	c.random = tripSource(s.seed, c.id, c.finished)
+	c.dwell = dwellTime(c)
 	s.leaveLane(c)
 
 	s.trips++
+	s.tally.add(c.waited)
 	s.waits = append(s.waits, c.waited)
 	if len(s.waits) > recentTrips {
 		s.waits = s.waits[1:]

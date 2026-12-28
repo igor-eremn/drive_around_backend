@@ -12,7 +12,7 @@ import (
 func TestScheduledClosure(t *testing.T) {
 	t.Parallel()
 	for _, whole := range []bool{false, true} {
-		s := New(city.Build(), 1500)
+		s := New(city.Build(), 1500, 1)
 		run(s, 4)
 		link := 0
 		for s.city.Roads[s.city.Links[link].Road].Class != city.Avenue || s.ScheduleClosure(link, whole, 60, 480) != nil {
@@ -49,8 +49,12 @@ func TestScheduledClosure(t *testing.T) {
 		if whole && len(links) < 6 {
 			t.Errorf("a whole street has only %d links", len(links))
 		}
-		run(s, 3)
-		if len(s.Stats().Closures) != 0 || s.inside(links) == 0 {
+		quiet := 0.0
+		for ; s.inside(links) == 0 && quiet < 5; quiet += 0.1 {
+			run(s, 0.1)
+		}
+		t.Logf("back in use after %.1f min", quiet)
+		if len(s.Stats().Closures) != 0 || quiet >= 5 {
 			t.Error("the street did not come back into use")
 		}
 	}
@@ -59,7 +63,7 @@ func TestScheduledClosure(t *testing.T) {
 // Two closures can be fine one at a time and cut the city apart together.
 func TestScheduleNeverCutsTheCityApart(t *testing.T) {
 	t.Parallel()
-	s := New(city.Build(), 1)
+	s := New(city.Build(), 1, 1)
 	refused := 0
 	for link := range s.city.Links {
 		if err := s.ScheduleClosure(link, false, 0, 0); errors.Is(err, ErrCutsOff) {

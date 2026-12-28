@@ -54,6 +54,9 @@ type car struct {
 	kind Kind
 	pace float64
 
+	finished int    // trips
+	random   source // for this trip
+
 	state State
 	lane  int
 	s     float64

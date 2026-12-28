@@ -55,7 +55,7 @@ func TestEncodeFrame(t *testing.T) {
 // Commands come from the network, so bad ones must change nothing.
 func TestCommands(t *testing.T) {
 	world := city.Build()
-	srv := New(world, sim.New(world, 50))
+	srv := New(world, sim.New(world, 50, 1))
 	c := newClient(nil)
 	for _, raw := range []string{`{`, `{"type":"speed","value":3}`, `{"type":"nope"}`, `{"type":"watch","value":99999}`} {
 		srv.handle(c, []byte(raw))
@@ -77,7 +77,7 @@ func TestCommands(t *testing.T) {
 
 func TestFutures(t *testing.T) {
 	world := city.Build()
-	srv := New(world, sim.New(world, 50))
+	srv := New(world, sim.New(world, 50, 1))
 	c := newClient(nil)
 	do := func(raw string) { srv.handle(c, []byte(raw)) }
 
@@ -102,7 +102,7 @@ func TestFutures(t *testing.T) {
 
 func TestCloseAndReopen(t *testing.T) {
 	world := city.Build()
-	srv := New(world, sim.New(world, 50))
+	srv := New(world, sim.New(world, 50, 1))
 	c := newClient(nil)
 	srv.handle(c, []byte(`{"type":"close","value":99999}`))
 	srv.handle(c, []byte(`{"type":"close","value":40,"after":-5,"lasting":600}`))

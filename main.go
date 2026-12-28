@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -13,22 +14,23 @@ import (
 
 const defaultCars = 2000
 
-func carCount() int {
-	raw := os.Getenv("CARS")
+// setting reads a whole number from 1 to most, or returns the usual one.
+func setting(name string, usual, most int) int {
+	raw := os.Getenv(name)
 	if raw == "" {
-		return defaultCars
+		return usual
 	}
 	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || n > sim.MaxCars {
-		log.Printf("invalid CARS=%q (1 to %d), using %d", raw, sim.MaxCars, defaultCars)
-		return defaultCars
+	if err != nil || n < 1 || n > most {
+		log.Printf("invalid %s=%q (1 to %d), using %d", name, raw, most, usual)
+		return usual
 	}
 	return n
 }
 
 func main() {
 	world := city.Build()
-	srv := server.New(world, sim.New(world, carCount()))
+	srv := server.New(world, sim.New(world, setting("CARS", defaultCars, sim.MaxCars), uint64(setting("SEED", 1, math.MaxInt32))))
 	go srv.Run()
 
 	http.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {

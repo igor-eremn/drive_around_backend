@@ -293,11 +293,9 @@ func (s *Sim) roomBeyond(c *car, connector int) bool {
 	to := s.city.Lanes[connector].To
 	room := s.city.Lanes[to].Path.Len()
 	if cars := s.onLane[to]; len(cars) > 0 {
-		last := cars[len(cars)-1]
-		room = last.tail()
-		if last.v > 4 {
-			room += last.v * 2
-		}
+		// Even if that car is moving: it may stop, and strand this one in the
+		// junction.
+		room = cars[len(cars)-1].tail()
 	}
 	for _, id := range s.incoming(s.city.Lanes[connector].Node) {
 		if s.city.Lanes[id].To != to {

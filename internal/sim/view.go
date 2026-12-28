@@ -240,6 +240,13 @@ func (s *Sim) Restart(cars int) {
 	s.reset(max(1, min(MaxCars, cars)))
 }
 
+// SetController changes how the lights decide, from this moment on.
+func (s *Sim) SetController(c Controller) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.control = c
+}
+
 func (s *Sim) CarCount() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

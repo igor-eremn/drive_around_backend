@@ -15,7 +15,7 @@ func run(s *Sim, minutes float64) {
 
 func TestCloneGoesOnIdentically(t *testing.T) {
 	t.Parallel()
-	a := New(city.Build(), 800)
+	a := New(city.Build(), 800, 1)
 	run(a, 4)
 	b := a.Clone()
 	run(a, 4)
@@ -32,7 +32,7 @@ func TestCloneGoesOnIdentically(t *testing.T) {
 func TestClosedStreetEmptiesAndTrafficGoesOn(t *testing.T) {
 	t.Parallel()
 	c := city.Build()
-	a := New(c, 1500)
+	a := New(c, 1500, 1)
 	run(a, 5)
 	for _, pick := range []int{40, 150, 260} {
 		s := a.Clone()
@@ -74,7 +74,7 @@ func TestClosedStreetEmptiesAndTrafficGoesOn(t *testing.T) {
 // one that waits for something else.
 func TestJamsLeadToTheirStart(t *testing.T) {
 	t.Parallel()
-	s := New(city.Build(), MaxCars)
+	s := New(city.Build(), MaxCars, 1)
 	run(s, 10)
 	reasons := map[Reason]int{}
 	known, held := s.jams()
