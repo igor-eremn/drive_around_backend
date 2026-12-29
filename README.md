@@ -24,8 +24,9 @@ Add `-tune` to compare settings on the training seeds instead.
 
 ## Learning traffic lights
 
-> **Status, 29 December 2026: built, not trained.** The network, the training program and their checks
-> exist. Its weights are still random, and the app doesn't use it yet.
+> **Status, 29 December 2026: it learns, final test still to come.** A first run of 85 seconds cut the
+> average wait from 425 s to 132 s on training traffic ([video](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4)).
+> The app doesn't use the network yet.
 > There is a [three-minute video](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.mp4)
 > about this section, made just before the network was built.
 
@@ -110,7 +111,7 @@ flowchart LR
 | Benchmark | `cmd/bench` | Exists |
 | Network, learning step and memory | `internal/learn` | Exists |
 | What a light sees, and what a choice cost | `internal/sim/learned.go` | Exists |
-| Training program | `cmd/train` | Exists, never run for real |
+| Training program | `cmd/train` | Exists, one short run done |
 | Learned lights in the app | `internal/server` | Planned |
 
 You start training by hand, with the laptop plugged in. The server never trains.
