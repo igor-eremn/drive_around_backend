@@ -142,3 +142,49 @@ func TestJunctionsStayClear(t *testing.T) {
 		}
 	}
 }
+
+// Drivers without navigation take the same way however busy it is, so fewer
+// drivers with it must mean longer waits.
+func TestNavigationShareChangesTheTraffic(t *testing.T) {
+	t.Parallel()
+	world := city.Build()
+	wait := map[int]float64{}
+	for _, percent := range []int{0, 100} {
+		s := New(world, 2000, 1)
+		s.SetNavigation(percent)
+		navigating := 0
+		for _, c := range s.cars {
+			if s.navigates(c) {
+				navigating++
+			}
+		}
+		if navigating != len(s.cars)*percent/100 {
+			t.Errorf("%d cars navigate at %d%%", navigating, percent)
+		}
+		wait[percent] = s.Measure(5, 10).AvgWait
+	}
+	t.Logf("average wait: %.0f s without navigation, %.0f s with it", wait[0], wait[100])
+	if wait[0] < wait[100]*1.1 {
+		t.Error("navigation makes no difference")
+	}
+}
+
+// Steady traffic must not keep someone waiting for a gap forever.
+func TestEveryoneGetsAcross(t *testing.T) {
+	t.Parallel()
+	s := New(city.Build(), MaxCars, 6)
+	s.SetController(Timer{Green: 20})
+	worst := 0.0
+	for range steps(20 * 60) {
+		s.step()
+		for _, c := range s.cars {
+			if c.state == Driving && c.why == ReasonCrossing {
+				worst = max(worst, c.held)
+			}
+		}
+	}
+	t.Logf("longest wait for crossing traffic: %.0f s", worst)
+	if worst > 180 {
+		t.Error("someone waited more than three minutes for a gap")
+	}
+}

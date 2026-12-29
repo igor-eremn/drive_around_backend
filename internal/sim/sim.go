@@ -19,6 +19,9 @@ const (
 
 	MaxCars = 2000
 
+	// DefaultNavigation is the percentage of drivers with live navigation.
+	DefaultNavigation = 30
+
 	parkSide = city.LaneWidth/2 + city.ParkingWidth/2
 
 	busBayHeight = 0.2 // bays sit level with the sidewalk
@@ -44,11 +47,11 @@ type Sim struct {
 	parking []int   // spots for everyone but buses
 	lines   [][]int // bus lines, as loops of stops
 
-	freeSeconds  []float64 // by link, on an empty road
-	liveSeconds  []float64 // by link, in current traffic
-	closed       []bool    // by link
-	closures     []closure
-	trafficAware bool
+	freeSeconds []float64 // by link, on an empty road
+	liveSeconds []float64 // by link, in current traffic
+	closed      []bool    // by link
+	closures    []closure
+	navigation  int // percent of drivers who know the traffic
 
 	seed    uint64
 	control Controller
@@ -62,7 +65,7 @@ type Sim struct {
 
 // New starts a city. The same seed always gives the same traffic.
 func New(c *city.City, carCount int, seed uint64) *Sim {
-	s := &Sim{seed: seed, control: Timer{Green: 18}, city: c, planner: route.NewPlanner(c.Network), trafficAware: true}
+	s := &Sim{seed: seed, control: Timer{Green: 18}, city: c, planner: route.NewPlanner(c.Network), navigation: DefaultNavigation}
 	stops := []int{}
 	for i, spot := range c.Spots {
 		if spot.Bus {
@@ -106,6 +109,7 @@ func (s *Sim) reset(carCount int) {
 		} else {
 			c.spot = s.parking[order[i-buses]]
 		}
+		c.luck = c.random.float() * 100
 		c.pace = kinds[c.kind].pace * (0.94 + 0.12*c.random.float())
 		c.lane, c.s, c.side = s.city.Spots[c.spot].Lane, s.city.Spots[c.spot].S, parkSide
 		s.taken[c.spot] = true
@@ -165,7 +169,7 @@ func (s *Sim) step() {
 		}
 		if (s.steps+c.id)%int(rerouteEvery/Step) == 0 {
 			s.avoidClosed(c)
-			if s.trafficAware {
+			if s.navigates(c) {
 				s.reroute(c)
 			}
 		}
@@ -230,7 +234,7 @@ func (s *Sim) planTrip(c *car, here int) bool {
 		if goal == here || s.closed[goal] {
 			continue
 		}
-		path, ok := s.planner.Find(here, goal, s.seconds())
+		path, ok := s.planner.Find(here, goal, s.seconds(c))
 		if !ok {
 			continue
 		}
@@ -277,8 +281,12 @@ func (s *Sim) finishTrip(c *car) {
 	}
 }
 
-func (s *Sim) seconds() []float64 {
-	if s.trafficAware {
+// navigates reports whether the driver has live navigation. The others know
+// the way, but not the traffic.
+func (s *Sim) navigates(c *car) bool { return c.luck < float64(s.navigation) }
+
+func (s *Sim) seconds(c *car) []float64 {
+	if s.navigates(c) {
 		return s.liveSeconds
 	}
 	return s.freeSeconds

@@ -90,12 +90,12 @@ func TestFutures(t *testing.T) {
 		t.Fatal("closing a street didn't split the future")
 	}
 	do(`{"type":"keep","value":0}`)
-	if srv.other != nil || !srv.sim.TrafficAware() {
+	if srv.other != nil || srv.sim.Navigation() != sim.DefaultNavigation {
 		t.Fatal("couldn't go back to one future")
 	}
-	do(`{"type":"splitAvoidJams"}`)
+	do(`{"type":"splitNavigation","value":250}`)
 	do(`{"type":"keep","value":1}`)
-	if srv.other != nil || srv.sim.TrafficAware() {
+	if srv.other != nil || srv.sim.Navigation() != 100 {
 		t.Fatal("didn't keep the changed future")
 	}
 }

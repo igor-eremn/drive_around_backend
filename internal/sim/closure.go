@@ -254,7 +254,7 @@ func (s *Sim) avoidClosed(c *car) {
 	if !slices.ContainsFunc(ahead, func(link int) bool { return s.closed[link] }) {
 		return
 	}
-	if path, ok := s.planner.Find(here, goal, s.seconds()); ok {
+	if path, ok := s.planner.Find(here, goal, s.seconds(c)); ok {
 		c.route = append(slices.Clone(from), path[1:]...)
 	}
 }

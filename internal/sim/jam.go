@@ -133,3 +133,21 @@ func (s *Sim) worstJam() *Jam {
 	}
 	return &Jam{Chain: []int{worst.id}, Why: known[worst].why, Street: s.streetName(worst.lane), Held: held[worst]}
 }
+
+const bigJam = 10 // cars
+
+type jamList struct {
+	known map[*car]start
+	held  map[*car]int
+}
+
+// bigJams lists the long queues that aren't clearing yet.
+func (s *Sim) bigJams() jamList {
+	known, held := s.jams()
+	for c, n := range held {
+		if n < bigJam || known[c].why == ReasonMoving {
+			delete(held, c)
+		}
+	}
+	return jamList{known, held}
+}

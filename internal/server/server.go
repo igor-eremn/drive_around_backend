@@ -33,8 +33,8 @@ type Server struct {
 
 // change is what sets the other future apart.
 type change struct {
-	Kind  string `json:"kind"`  // "close" or "avoidJams"
-	Value int    `json:"value"` // a link of the closed street, or 0 or 1
+	Kind  string `json:"kind"`  // "close" or "navigation"
+	Value int    `json:"value"` // a link of the closed street, or a percentage
 	Step  int    `json:"step"`  // when the futures split
 	Trips int    `json:"trips"` // finished until then
 }
@@ -96,12 +96,12 @@ type inFuture[T any] struct {
 }
 
 type state struct {
-	Speed        int     `json:"speed"`
-	Paused       bool    `json:"paused"`
-	TrafficAware bool    `json:"trafficAware"`
-	Cars         int     `json:"cars"`
-	MaxCars      int     `json:"maxCars"`
-	Split        *change `json:"split"` // null while there is one future
+	Speed      int     `json:"speed"`
+	Paused     bool    `json:"paused"`
+	Navigation int     `json:"navigation"` // percent of drivers
+	Cars       int     `json:"cars"`
+	MaxCars    int     `json:"maxCars"`
+	Split      *change `json:"split"` // null while there is one future
 }
 
 func (srv *Server) state() message {
@@ -110,7 +110,7 @@ func (srv *Server) state() message {
 		split = &srv.change
 	}
 	return jsonMessage("state", state{
-		Speed: int(srv.speed.Load()), Paused: srv.sim.Paused(), TrafficAware: srv.sim.TrafficAware(),
+		Speed: int(srv.speed.Load()), Paused: srv.sim.Paused(), Navigation: srv.sim.Navigation(),
 		Cars: srv.sim.CarCount(), MaxCars: sim.MaxCars, Split: split,
 	})
 }
@@ -131,12 +131,9 @@ func (srv *Server) split(kind string, value int) error {
 		if err := other.ScheduleClosure(value, false, 0, 0); err != nil {
 			return err
 		}
-	case "avoidJams":
-		value = 1
-		if srv.sim.TrafficAware() {
-			value = 0
-		}
-		other.SetTrafficAware(value != 0)
+	case "navigation":
+		other.SetNavigation(value)
+		value = other.Navigation()
 	}
 	stats := srv.sim.Stats()
 	srv.other, srv.change = other, change{kind, value, srv.sim.Frame().Step, stats.Trips}
@@ -227,8 +224,8 @@ func (srv *Server) handle(c *client, raw []byte) {
 			c.push(jsonMessage("notice", err.Error()))
 			return
 		}
-	case "splitAvoidJams":
-		_ = srv.split("avoidJams", 0) // always possible
+	case "splitNavigation":
+		_ = srv.split("navigation", cmd.Value) // always possible
 	case "keep": // go on with one future: 0 as it was, 1 changed
 		if cmd.Value == 1 && srv.other != nil {
 			srv.sim = srv.other
@@ -255,9 +252,9 @@ func (srv *Server) handle(c *client, raw []byte) {
 		for _, s := range srv.futures() {
 			s.SetPaused(cmd.Value != 0)
 		}
-	case "trafficAware":
+	case "navigation":
 		srv.other = nil
-		srv.sim.SetTrafficAware(cmd.Value != 0)
+		srv.sim.SetNavigation(cmd.Value)
 	case "cars":
 		srv.other = nil
 		srv.sim.Restart(cmd.Value)

@@ -20,11 +20,11 @@ var (
 	testSeeds     = []uint64{101, 102, 103, 104, 105, 106, 107, 108, 109, 110}
 
 	// Every controller gets its best setting for each amount of traffic, as
-	// found with -tune on 28 December 2026.
+	// found with -tune on 29 December 2026.
 	loads = []load{
-		{cars: 1000, timer: sim.Timer{Green: 12}, pressure: sim.MaxPressure{Margin: 0}},
+		{cars: 1000, timer: sim.Timer{Green: 15}, pressure: sim.MaxPressure{Margin: 0}},
 		{cars: 1500, timer: sim.Timer{Green: 15}, pressure: sim.MaxPressure{Margin: 0}},
-		{cars: 2000, timer: sim.Timer{Green: 18}, pressure: sim.MaxPressure{Margin: 2}},
+		{cars: 2000, timer: sim.Timer{Green: 12}, pressure: sim.MaxPressure{Margin: 1}},
 	}
 )
 

@@ -53,6 +53,7 @@ type car struct {
 	id   int
 	kind Kind
 	pace float64
+	luck float64 // 0 to 100: below the navigation share, it knows the traffic
 
 	finished int    // trips
 	random   source // for this trip

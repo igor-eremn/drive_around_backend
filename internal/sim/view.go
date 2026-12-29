@@ -17,6 +17,7 @@ const (
 	FlagLeft
 	FlagRight
 	FlagWaiting
+	FlagJammed // part of a big jam
 )
 
 type CarView struct {
@@ -53,9 +54,14 @@ func (s *Sim) Frame() Frame {
 	for i, sig := range s.signals {
 		f.Lights[i] = LightView{sig.phase, sig.light}
 	}
+	big := s.bigJams()
 	for i, c := range s.cars {
 		pos, heading := s.pose(c)
-		f.Cars[i] = CarView{pos, heading, c.flags()}
+		flags := c.flags()
+		if first, ok := big.known[c]; ok && big.held[first.car] > 0 {
+			flags |= FlagJammed
+		}
+		f.Cars[i] = CarView{pos, heading, flags}
 	}
 	return f
 }
@@ -90,6 +96,7 @@ type Stats struct {
 	Jam      *Jam    `json:"jam"`      // the worst one, if any
 
 	Closures []ClosureView `json:"closures"`
+	BigJams  int           `json:"bigJams"` // jams of ten cars or more
 }
 
 func (s *Sim) Stats() Stats {
@@ -123,6 +130,7 @@ func (s *Sim) Stats() Stats {
 		}
 	}
 	st.Jam = s.worstJam()
+	st.BigJams = len(s.bigJams().held)
 	st.Closures = make([]ClosureView, len(s.closures))
 	for i, c := range s.closures {
 		v := ClosureView{ID: c.id, Links: c.links, State: c.state, Ends: -1, Street: s.city.Roads[s.city.Links[c.id].Road].Name, Blocks: c.blocks, Of: c.of,
@@ -265,15 +273,15 @@ func (s *Sim) SetPaused(on bool) {
 	s.paused = on
 }
 
-// TrafficAware reports whether routes avoid busy streets.
-func (s *Sim) TrafficAware() bool {
+// Navigation is the percentage of drivers whose routes avoid busy streets.
+func (s *Sim) Navigation() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.trafficAware
+	return s.navigation
 }
 
-func (s *Sim) SetTrafficAware(on bool) {
+func (s *Sim) SetNavigation(percent int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.trafficAware = on
+	s.navigation = max(0, min(100, percent))
 }

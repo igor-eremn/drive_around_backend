@@ -198,6 +198,10 @@ func (s *Sim) claimJunction(c *car) {
 			c.holds(ReasonCrossing, s.claims[id][0])
 			return
 		}
+		if other := s.overdue(id); other != nil && other.held > c.held {
+			c.holds(ReasonCrossing, other)
+			return
+		}
 	}
 	for _, id := range path.YieldTo {
 		if s.arriving(id) {
@@ -249,7 +253,7 @@ func (s *Sim) openExit(lane *city.Lane, pick int) int {
 // detour re-plans the trip through a different exit.
 func (s *Sim) detour(c *car, connector int) int {
 	link := s.city.Lanes[s.city.Lanes[connector].To].Link
-	path, ok := s.planner.Find(link, c.route[len(c.route)-1], s.seconds())
+	path, ok := s.planner.Find(link, c.route[len(c.route)-1], s.seconds(c))
 	if !ok {
 		return none
 	}
@@ -267,6 +271,23 @@ func (s *Sim) mayPass(c *car, path *city.Lane, left float64) bool {
 	default:
 		return false
 	}
+}
+
+const patience = 60.0 // seconds at the stop line before others let a car go first
+
+// overdue returns the car that has waited too long for a gap to take a
+// connector. Without it, steady traffic could keep someone waiting forever.
+func (s *Sim) overdue(connector int) *car {
+	cars := s.onLane[s.city.Lanes[connector].From]
+	if len(cars) == 0 {
+		return nil
+	}
+	c := cars[0]
+	waits := c.held > patience && (c.why == ReasonCrossing || c.why == ReasonYield)
+	if !waits || c.connector != none || s.nextConnector(c) != connector {
+		return nil
+	}
+	return c
 }
 
 // arriving reports whether a car with priority is about to take a connector.
