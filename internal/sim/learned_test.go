@@ -1,0 +1,101 @@
+package sim
+
+import (
+	"math"
+	"testing"
+
+	"backend/internal/city"
+	"backend/internal/learn"
+)
+
+// Every junction must fit into the network's inputs, and every number must
+// stay small.
+func TestLookFitsEveryJunction(t *testing.T) {
+	t.Parallel()
+	s := New(city.Build(), MaxCars, 1)
+	run(s, 10)
+	lights := 0
+	for node := range s.signals {
+		if !s.city.Nodes[node].Signal {
+			continue
+		}
+		lights++
+		coming := map[int]bool{}
+		for phase := range phases {
+			s.approaches(node, phase, func(lane int) { coming[s.city.Lanes[lane].Link] = true })
+		}
+		in := s.look(node)
+		streets := 0.0
+		for i, v := range in {
+			if v < 0 || v > 1.5 || math.IsNaN(v) {
+				t.Errorf("junction %d: input %d is %g", node, i, v)
+			}
+			if i < learn.Inputs-1 && i%perStreet == 0 {
+				streets += v
+			}
+		}
+		if int(streets) != len(coming) {
+			t.Errorf("junction %d: sees %.0f of %d streets", node, streets, len(coming))
+		}
+
+		// The street with green comes first, whichever it is.
+		s.signals[node].phase = 1 - s.signals[node].phase
+		other := s.look(node)
+		const half = streetsPerPhase * perStreet
+		if [half]float64(in[:half]) != [half]float64(other[half:2*half]) || [half]float64(in[half:2*half]) != [half]float64(other[:half]) {
+			t.Errorf("junction %d: the streets don't trade places with the green", node)
+		}
+		s.signals[node].phase = 1 - s.signals[node].phase
+	}
+	if lights == 0 {
+		t.Fatal("no lights")
+	}
+}
+
+// What a student hands over must be what really happened. Nothing is trained.
+func TestStudentReportsWhatHappened(t *testing.T) {
+	t.Parallel()
+	s := New(city.Build(), 1000, 2)
+	var got []learn.Moment
+	st := NewStudent(learn.New(1), 5, func(m learn.Moment) { got = append(got, m) })
+	st.Explore = 0.3
+	s.Practice(st, 300)
+
+	seconds := func(m learn.Moment) int { return int(math.Round(math.Log(m.Later) / math.Log(stillMatters))) }
+	age := func(in learn.Input) float64 { return in[learn.Inputs-1] * maxGreen }
+	count, costly := [2]int{}, 0
+	for _, m := range got {
+		count[m.Choice]++
+		if m.Cost > 0 {
+			costly++
+		}
+		switched := age(m.Next) < age(m.Seen) || seconds(m) > 5
+		switch {
+		case m.Cost < 0 || m.Later <= 0 || m.Later >= 1:
+			t.Fatalf("impossible moment: %+v", m)
+		case m.Choice == switchGreen && seconds(m) != 10:
+			t.Fatalf("%d s between a switch and the next choice", seconds(m))
+		case m.Choice == keepGreen && !switched && math.Abs(age(m.Next)-age(m.Seen)-1) > 0.01:
+			t.Fatalf("a kept green went from %.1f to %.1f s", age(m.Seen), age(m.Next))
+		}
+	}
+	t.Logf("%d kept, %d switched, %d cost something", count[0], count[1], costly)
+	if count[0] == 0 || count[1] == 0 || costly == 0 {
+		t.Error("nothing to learn from")
+	}
+}
+
+// Without random tries, practice is the same as the real thing.
+func TestPracticeMatchesTheRealThing(t *testing.T) {
+	t.Parallel()
+	world, net := city.Build(), learn.New(1)
+	a, b := New(world, 800, 3), New(world, 800, 3)
+	a.Practice(NewStudent(net, 1, func(learn.Moment) {}), 240)
+	b.SetController(Learned{net})
+	b.Advance(steps(240))
+	for i := range a.cars {
+		if a.cars[i].s != b.cars[i].s || a.cars[i].lane != b.cars[i].lane {
+			t.Fatalf("car %d is somewhere else", i)
+		}
+	}
+}

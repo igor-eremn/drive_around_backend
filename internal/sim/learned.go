@@ -1,0 +1,152 @@
+package sim
+
+import "backend/internal/learn"
+
+// The two choices of a light, as the network numbers them.
+const (
+	keepGreen = iota
+	switchGreen
+)
+
+// Learned lets a trained network decide.
+type Learned struct{ Net *learn.Network }
+
+func (l Learned) wantsSwitch(s *Sim, node int) bool {
+	seen := s.look(node)
+	return cheaper(l.Net.Costs(&seen)) == switchGreen
+}
+
+func cheaper(costs [learn.Choices]float64) int {
+	if costs[switchGreen] < costs[keepGreen] {
+		return switchGreen
+	}
+	return keepGreen
+}
+
+const (
+	streetsPerPhase = 2
+	perStreet       = 5
+)
+
+// look describes a junction in numbers of about 0 to 1. The streets that have
+// green come first, so the network needn't learn everything once per phase.
+func (s *Sim) look(node int) (in learn.Input) {
+	sig := &s.signals[node]
+	for i, phase := range [phases]int{sig.phase, 1 - sig.phase} {
+		for j, link := range s.streets(node, phase) {
+			if link == none {
+				continue
+			}
+			lanes := s.city.Links[link].Lanes
+			near, standing, longest, full := 0, 0, 0.0, 0.0
+			for _, lane := range lanes {
+				s.nearJunction(lane, func(c *car) {
+					near++
+					if c.held > 0 {
+						standing++
+					}
+					longest = max(longest, c.held)
+					if next := s.nextConnector(c); next != none {
+						full += s.fullness(s.city.Lanes[next].To)
+					}
+				})
+			}
+			const crowd = 10 // cars per lane that fill the 80 m
+			room := float64(len(lanes) * crowd)
+			copy(in[(i*streetsPerPhase+j)*perStreet:], []float64{
+				1, float64(near) / room, float64(standing) / room, min(1, longest/120), full / float64(max(1, near)),
+			})
+		}
+	}
+	in[learn.Inputs-1] = min(1, sig.since/maxGreen)
+	return in
+}
+
+// streets lists the links that get green in a phase, or none.
+func (s *Sim) streets(node, phase int) [streetsPerPhase]int {
+	found := [streetsPerPhase]int{none, none}
+	s.approaches(node, phase, func(lane int) {
+		link := s.city.Lanes[lane].Link
+		for i := range found {
+			if found[i] == none {
+				found[i] = link
+			}
+			if found[i] == link {
+				return
+			}
+		}
+	})
+	return found
+}
+
+// ─── Practice ────────────────────────────────────────────────────────────────
+
+const (
+	costScale    = 0.01 // keeps the numbers the network must guess small
+	waitCosts    = 30.0 // seconds of the longest wait that cost as much as one more car
+	stillMatters = 0.98 // of a cost one second later
+)
+
+// cost is how bad one second at a junction is: every standing car counts, and
+// the longest wait counts extra, so nobody is forgotten.
+func (s *Sim) cost(node int) float64 {
+	standing, longest := 0.0, 0.0
+	for phase := range phases {
+		s.approaches(node, phase, func(lane int) {
+			s.nearJunction(lane, func(c *car) {
+				if c.held > 0 {
+					standing++
+				}
+				longest = max(longest, c.held)
+			})
+		})
+	}
+	return costScale * (standing + longest/waitCosts)
+}
+
+// Student controls the lights of one city while a network is trained. It
+// sometimes tries something at random, and hands over what came of every choice.
+type Student struct {
+	Net     *learn.Network
+	Explore float64 // chance of a random choice
+	Save    func(learn.Moment)
+
+	random source
+	open   map[int]*learn.Moment // choices whose cost is still counting, by junction
+}
+
+func NewStudent(net *learn.Network, seed uint64, save func(learn.Moment)) *Student {
+	return &Student{Net: net, Save: save, random: source{seed}, open: map[int]*learn.Moment{}}
+}
+
+func (st *Student) wantsSwitch(s *Sim, node int) bool {
+	seen := s.look(node)
+	if m := st.open[node]; m != nil {
+		m.Next = seen
+		st.Save(*m)
+	}
+	choice := cheaper(st.Net.Costs(&seen))
+	if st.random.float() < st.Explore {
+		choice = st.random.pick([]int{keepGreen, switchGreen})
+	}
+	st.open[node] = &learn.Moment{Seen: seen, Choice: choice, Later: 1}
+	return choice == switchGreen
+}
+
+// Practice runs the city for some seconds under a student.
+func (s *Sim) Practice(st *Student, seconds int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.control = st
+	for range seconds {
+		// Lights decide at the start of a second. Count just before the next one.
+		for range steps(1) - 1 {
+			s.step()
+		}
+		for node, m := range st.open {
+			m.Cost += m.Later * s.cost(node)
+			m.Later *= stillMatters
+		}
+		s.step()
+	}
+}

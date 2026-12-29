@@ -125,17 +125,24 @@ const pressureReach = 80.0 // metres from the junction, both ways
 func (s *Sim) pressure(node, phase int) float64 {
 	total := 0.0
 	s.approaches(node, phase, func(lane int) {
-		length := s.city.Lanes[lane].Path.Len()
-		for _, c := range s.onLane[lane] {
-			if length-c.s > pressureReach {
-				break
-			}
+		s.nearJunction(lane, func(c *car) {
 			if next := s.nextConnector(c); next != none {
 				total += 1 - s.fullness(s.city.Lanes[next].To)
 			}
-		}
+		})
 	})
 	return total
+}
+
+// nearJunction visits the cars at the end of a lane, the first one first.
+func (s *Sim) nearJunction(lane int, visit func(*car)) {
+	length := s.city.Lanes[lane].Path.Len()
+	for _, c := range s.onLane[lane] {
+		if length-c.s > pressureReach {
+			break
+		}
+		visit(c)
+	}
 }
 
 // fullness is the share of the start of a lane taken up by standing cars.

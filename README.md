@@ -22,12 +22,12 @@ go run ./cmd/bench
 
 Add `-tune` to compare settings on the training seeds instead.
 
-## Learning traffic lights (planned)
+## Learning traffic lights
 
-> **Status, 29 December 2026: designed, not built and not trained.** The traffic, the two opponents and the
-> benchmark below exist. The network, `internal/learn` and `cmd/train` don't yet.
+> **Status, 29 December 2026: built, not trained.** The network, the training program and their checks
+> exist. Its weights are still random, and the app doesn't use it yet.
 > There is a [three-minute video](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.mp4)
-> about this section.
+> about this section, made just before the network was built.
 
 **The problem.** With 2,000 cars, about half of the drivers are standing still. A timer gives both streets
 the same green, even when one is empty and the other has a long queue.
@@ -55,7 +55,7 @@ A light sees only its own junction. For each of up to four streets it gets five 
 | Is there a street? | Some junctions have only three |
 | Cars within 80 m, per lane | How much is coming |
 | Cars standing still | How much is waiting now |
-| How long the first one has waited | So nobody is forgotten |
+| How long the longest one has waited | So nobody is forgotten |
 | How full the road ahead is | Green is wasted if nobody can leave |
 
 4 × 5 = 20, plus how long this green has lasted: **21 numbers**.
@@ -108,10 +108,22 @@ flowchart LR
 | Interface every controller answers to | `internal/sim/signal.go`, `Controller` | Exists |
 | Timer and max-pressure, the opponents | `internal/sim/signal.go` | Exist |
 | Benchmark | `cmd/bench` | Exists |
-| Network, learning step and memory | `internal/learn` | Planned |
-| Training program | `cmd/train` | Planned |
+| Network, learning step and memory | `internal/learn` | Exists |
+| What a light sees, and what a choice cost | `internal/sim/learned.go` | Exists |
+| Training program | `cmd/train` | Exists, never run for real |
+| Learned lights in the app | `internal/server` | Planned |
 
-You start training by hand. The server never trains: it only loads the finished file.
+You start training by hand, with the laptop plugged in. The server never trains.
+
+```bash
+go run ./cmd/train                      # saves the best network in lights.json
+go run ./cmd/bench -lights lights.json  # the final test, against the timer and max-pressure
+```
+
+Every round, one city on almost every processor core runs for a minute, and then the network takes 500 lessons. Every 50
+rounds it is checked on training seeds and saved if it is the best so far, so stopping early loses little.
+`-rounds 0` only checks and saves the random starting network, which waits about 425 s per trip: far worse
+than the timer, as it should be.
 
 ### 6. What it can't do
 
@@ -141,7 +153,8 @@ Each package only uses the ones above it.
 | `internal/geom` | Points, headings, and paths sampled by distance |
 | `internal/city` | Builds the static world: roads, lanes, junctions, parking, bus stops, buildings |
 | `internal/route` | A\* over the road network |
-| `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `signal.go` holds the light controllers, `measure.go` sums up a run, `closure.go` closes and reopens streets, `future.go` copies the city |
+| `internal/learn` | The neural network and its learning step. Knows nothing about traffic |
+| `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `signal.go` holds the light controllers, `learned.go` connects them to the network, `measure.go` sums up a run, `closure.go` closes and reopens streets, `future.go` copies the city |
 | `internal/server` | Clock, message encoding, WebSocket |
 
 To change the city, edit the tables at the top of [internal/city/plan.go](internal/city/plan.go):
@@ -157,6 +170,8 @@ They check that every lane leads somewhere and every street can be reached, that
 fastest route, that no two cars overlap or cross paths in a junction during 20 simulated minutes,
 that every kind of vehicle finishes trips, that a copied city goes on
 identically, that scheduled closures empty the street, keep it empty and never cut the city apart, that jams lead to a real cause, that no light controller can break the safety rules, that
-stopped cars never block a junction, that nobody waits forever for a gap, that sidewalks stay clear, and that malformed network input is rejected.
+stopped cars never block a junction, that nobody waits forever for a gap, that sidewalks stay clear, that malformed network input is rejected, and that
+the learning step is right: it matches a numerical check of every weight, and solves a small made-up problem
+with a known answer.
 
 `extractions/` holds notes from the first, tile-based version. They are history, not documentation.

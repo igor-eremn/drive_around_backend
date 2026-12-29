@@ -5,11 +5,13 @@ package main
 import (
 	"flag"
 	"fmt"
+	"log"
 	"math"
 	"runtime"
 	"sync"
 
 	"backend/internal/city"
+	"backend/internal/learn"
 	"backend/internal/sim"
 )
 
@@ -59,12 +61,21 @@ func main() {
 	tune := flag.Bool("tune", false, "compare settings on the training seeds")
 	settle := flag.Int("settle", 5, "minutes before measuring")
 	minutes := flag.Int("minutes", 20, "minutes to measure")
+	lights := flag.String("lights", "", "also test the network in this file, made by cmd/train")
 	workers := flag.Int("workers", max(1, runtime.NumCPU()-2), "runs at the same time")
 	flag.Parse()
 
 	seeds, who := testSeeds, load.contenders
 	if *tune {
 		seeds, who = trainingSeeds, func(load) []contender { return candidates() }
+	}
+	if *lights != "" {
+		net, err := learn.Load(*lights)
+		if err != nil {
+			log.Fatal(err)
+		}
+		others := who
+		who = func(l load) []contender { return append(others(l), contender{"Learned", sim.Learned{Net: net}}) }
 	}
 	world := city.Build()
 	results := make([][][]sim.Result, len(loads)) // by car count, contender, seed

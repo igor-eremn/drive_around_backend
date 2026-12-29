@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"backend/internal/city"
+	"backend/internal/learn"
 )
 
 type always bool
@@ -15,7 +16,7 @@ func (a always) wantsSwitch(*Sim, int) bool { return bool(a) }
 func TestSafetyRulesHoldForEveryController(t *testing.T) {
 	t.Parallel()
 	world := city.Build()
-	for _, control := range []Controller{always(true), always(false), Timer{Green: 1}, MaxPressure{}} {
+	for _, control := range []Controller{always(true), always(false), Timer{Green: 1}, MaxPressure{}, Learned{learn.New(1)}} {
 		s := New(world, 1200, 1)
 		s.SetController(control)
 		before := make([]signal, len(s.signals))
