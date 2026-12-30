@@ -149,12 +149,12 @@ func turns(c *city.City, l city.Link) []int {
 //	u8  per junction: phase<<2 | light
 //	8 bytes per car: i16 x, i16 y (4 cm), u8 z (5 cm), u16 heading, u8 flags
 const (
-	positionScale = 25.0
-	heightScale   = 20.0
+	carBytes    = 13
+	heightScale = 1000.0
 )
 
 func encodeFrame(future int, f sim.Frame) message {
-	b := make([]byte, 0, 9+len(f.Lights)+8*len(f.Cars))
+	b := make([]byte, 0, 9+len(f.Lights)+carBytes*len(f.Cars))
 	b = binary.LittleEndian.AppendUint32(b, uint32(f.Step))
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(f.Lights)))
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(f.Cars)))
@@ -165,9 +165,9 @@ func encodeFrame(future int, f sim.Frame) message {
 	for _, c := range f.Cars {
 		turn := c.Heading / (2 * math.Pi)
 		turn -= math.Floor(turn)
-		b = binary.LittleEndian.AppendUint16(b, uint16(int16(math.Round(c.Pos.X*positionScale))))
-		b = binary.LittleEndian.AppendUint16(b, uint16(int16(math.Round(c.Pos.Y*positionScale))))
-		b = append(b, byte(math.Round(max(0, c.Pos.Z)*heightScale)))
+		b = binary.LittleEndian.AppendUint32(b, math.Float32bits(float32(c.Pos.X)))
+		b = binary.LittleEndian.AppendUint32(b, math.Float32bits(float32(c.Pos.Y)))
+		b = binary.LittleEndian.AppendUint16(b, uint16(math.Round(max(0, c.Pos.Z)*heightScale)))
 		b = binary.LittleEndian.AppendUint16(b, uint16(int(turn*65536)))
 		b = append(b, byte(c.Flags))
 	}

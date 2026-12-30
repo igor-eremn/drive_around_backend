@@ -127,11 +127,8 @@ func (s *Sim) Stats() Stats {
 	if len(s.waits) > 0 {
 		st.AvgWait = math.Round(st.AvgWait / float64(len(s.waits)))
 	}
-	for i, live := range s.liveSeconds {
-		st.Flow[i] = int(100 * s.freeSeconds[i] / live)
-		if s.closed[i] {
-			st.Flow[i] = -1
-		}
+	for i := range st.Flow {
+		st.Flow[i] = s.flow(i)
 	}
 	st.Jam = s.worstJam()
 	st.BigJams = len(s.bigJams().held)
@@ -150,6 +147,14 @@ func (s *Sim) Stats() Stats {
 	return st
 }
 
+// flow is how fast a link moves, in percent of its free speed, or -1 if closed.
+func (s *Sim) flow(link int) int {
+	if s.closed[link] {
+		return -1
+	}
+	return int(100 * s.freeSeconds[link] / s.liveSeconds[link])
+}
+
 // Detail describes one car and the way it still has to go.
 type Detail struct {
 	ID       int       `json:"id"`
@@ -163,6 +168,7 @@ type Detail struct {
 	Seconds  float64   `json:"seconds"`  // until arrival, or until it leaves its spot
 	Waited   float64   `json:"waited"`   // seconds standing still on this trip
 	Route    []float64 `json:"route"`    // flat x, y, z points
+	Flow     []int     `json:"flow"`     // by point of the route: percent of the free speed there
 	Jam      *Jam      `json:"jam"`      // the queue it stands in, if any
 }
 
@@ -176,19 +182,21 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 	spot := s.city.Spots[c.spot]
 	d := Detail{
 		ID: id, Kind: c.kind, Line: c.line + 1, Parked: c.state == Parked, Speed: math.Round(c.v * 3.6),
-		Target: s.streetName(spot.Lane), Street: s.streetName(c.lane), Waited: math.Round(c.waited), Route: []float64{}, Jam: s.jamOf(c),
+		Target: s.streetName(spot.Lane), Street: s.streetName(c.lane), Waited: math.Round(c.waited), Route: []float64{}, Flow: []int{}, Jam: s.jamOf(c),
 	}
 	if d.Parked {
 		d.Seconds = math.Ceil(c.dwell)
 		return d, true
 	}
 
+	flow := 100
 	// Follow the lanes the car is likely to use, easing across where the lane
 	// it arrives in isn't the one it leaves by.
 	add := func(in, out geom.Path, from, to float64) {
 		for at := from; at < to; at += 5 {
 			v := in.At(at).Lerp(out.At(at), min(1, (at-from)/60))
 			d.Route = append(d.Route, math.Round(v.X*10)/10, math.Round(v.Y*10)/10, math.Round(v.Z*10)/10)
+			d.Flow = append(d.Flow, flow)
 		}
 		d.Distance += max(0, to-from)
 	}
@@ -198,6 +206,7 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 		lane = l.To
 	}
 	for i, link := range c.route {
+		flow = s.flow(link)
 		in := s.city.Lanes[lane].Path
 		from, to := 0.0, in.Len()
 		if lane == c.lane {

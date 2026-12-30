@@ -40,14 +40,14 @@ func TestEncodeFrame(t *testing.T) {
 	f := sim.Frame{Step: 9, Lights: []sim.LightView{{Phase: 1, Light: sim.Green}},
 		Cars: []sim.CarView{{Pos: geom.Vec{X: -812.4, Y: 600, Z: 8}, Heading: -math.Pi / 2, Flags: sim.FlagBraking}}}
 	b := encodeFrame(1, f).payload
-	if len(b) != 9+1+8 || b[8] != 1 || b[9] != 1<<2|2 {
+	if len(b) != 9+1+13 || b[8] != 1 || b[9] != 1<<2|2 {
 		t.Fatalf("unexpected layout %v", b)
 	}
 	car := b[10:]
-	if x := int16(binary.LittleEndian.Uint16(car)); x != -20310 {
-		t.Errorf("x = %d", x)
+	if x := math.Float32frombits(binary.LittleEndian.Uint32(car)); x != -812.4 {
+		t.Errorf("x = %v", x)
 	}
-	if h := binary.LittleEndian.Uint16(car[5:]); h != 49152 {
+	if h := binary.LittleEndian.Uint16(car[10:]); h != 49152 {
 		t.Errorf("heading = %d", h)
 	}
 }
