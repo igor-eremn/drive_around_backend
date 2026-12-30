@@ -24,7 +24,7 @@ Add `-tune` to compare settings on the training seeds instead.
 
 ## Learning traffic lights
 
-> **Status, 29 December 2026: in the final test it waits less than both opponents, from 300 to
+> **Status, 30 December 2026: in the final test it waits less than both opponents, from 300 to
 > 2,000 cars.** In the app: the *Smart lights* button. Videos: [the first run](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4),
 > [what went wrong with longer runs](https://github.com/igor-eremn/drive_around/blob/main/docs/training-progress.mp4), [the road sensor test](https://github.com/igor-eremn/drive_around/blob/main/docs/road-sensors.mp4).
 > There is a [three-minute video](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.mp4)
@@ -144,12 +144,12 @@ Average wait per trip, on 10 random seeds that are never used for training:
 | Cars | Tuned timer | Max-pressure | Learned |
 |---|---|---|---|
 | 300 | 38 s | **14 s** | **14 s** |
-| 1,000 | 119 s | 92 s | **76 s** |
-| 1,500 | 176 s | 146 s | **128 s** |
-| 2,000 | 229 s | 191 s | **173 s** |
+| 1,000 | 117 s | 92 s | **75 s** |
+| 1,500 | 175 s | 144 s | **127 s** |
+| 2,000 | 227 s | 191 s | **176 s** |
 
-It beats the timer everywhere, and max-pressure everywhere but in light traffic, where they tie. With 1,500 and 2,000 cars
-the worst wait is slightly higher than with the timer, 1,167 s against 1,109 with 2,000.
+It beats the timer everywhere, and max-pressure everywhere but in light traffic, where they tie. With 2,000 cars
+the worst wait is slightly higher than with the timer, 1,133 s against 1,122.
 The [full plan](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.md) has the training
 setup, the checks and the limits.
 
