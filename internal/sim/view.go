@@ -180,6 +180,9 @@ type Detail struct {
 	Route    []float64 `json:"route"`    // flat x, y, z points
 	Flow     []int     `json:"flow"`     // by point of the route: percent of the free speed there
 	Jam      *Jam      `json:"jam"`      // the queue it stands in, if any
+	Crashed  bool      `json:"crashed"`
+	Siren    bool      `json:"siren"` // on its way to a crash, or there
+	Finished int       `json:"finished"` // trips; the same number means the same trip in another future
 }
 
 func (s *Sim) Detail(id int) (Detail, bool) {
@@ -189,10 +192,10 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 		return Detail{}, false
 	}
 	c := s.cars[id]
-	spot := s.city.Spots[c.spot]
+	goal, goalAt := s.goal(c)
 	d := Detail{
 		ID: id, Kind: c.kind, Line: c.line + 1, Parked: c.state == Parked, Speed: math.Round(c.v * 3.6),
-		Target: s.streetName(spot.Lane), Street: s.streetName(c.lane), Waited: math.Round(c.waited), Route: []float64{}, Flow: []int{}, Jam: s.jamOf(c),
+		Target: s.streetName(goal), Crashed: c.crashed, Siren: c.siren, Finished: c.finished, Street: s.streetName(c.lane), Waited: math.Round(c.waited), Route: []float64{}, Flow: []int{}, Jam: s.jamOf(c),
 	}
 	if d.Parked {
 		d.Seconds = math.Ceil(c.dwell)
@@ -223,8 +226,8 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 			from = c.s
 		}
 		if i == len(c.route)-1 {
-			to = spot.S
-			add(in, s.city.Lanes[spot.Lane].Path, from, to)
+			to = goalAt
+			add(in, s.city.Lanes[goal].Path, from, to)
 		} else {
 			next := s.connectorTo(lane, link, c.route[i+1])
 			add(in, s.city.Lanes[next.From].Path, from, to)
@@ -239,6 +242,20 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 	}
 	d.Distance, d.Seconds = math.Round(d.Distance), math.Round(d.Seconds)
 	return d, true
+}
+
+// goal is the lane a car's trip ends in, and where.
+func (s *Sim) goal(c *car) (lane int, at float64) {
+	for i := range s.wrecks {
+		if w := &s.wrecks[i]; c.siren && w.helper == c.id {
+			link := &s.city.Links[c.route[len(c.route)-1]]
+			if link.ID == w.link {
+				return link.Lanes[0], max(0, w.at-14)
+			}
+			return link.Lanes[0], link.Length - w.at
+		}
+	}
+	return s.city.Spots[c.spot].Lane, s.city.Spots[c.spot].S
 }
 
 // connectorTo finds the junction path between two links, leaving from the
