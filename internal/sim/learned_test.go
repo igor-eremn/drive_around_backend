@@ -25,6 +25,11 @@ func TestLookFitsEveryJunction(t *testing.T) {
 			s.approaches(node, phase, func(lane int) { coming[s.city.Lanes[lane].Link] = true })
 		}
 		in := s.look(node)
+		for j, link := range s.streets(node, s.signals[node].phase) {
+			if link != none && math.Round(in[j*perStreet+perStreet-1]*3) != float64(len(s.city.Links[link].Lanes)) {
+				t.Errorf("junction %d: doesn't see how wide street %d is", node, j)
+			}
+		}
 		streets := 0.0
 		for i, v := range in {
 			if v < 0 || v > 1.5 || math.IsNaN(v) {

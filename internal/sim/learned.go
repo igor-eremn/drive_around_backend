@@ -58,7 +58,7 @@ func cheaper(costs [learn.Choices]float64) int {
 
 const (
 	streetsPerPhase = 2
-	perStreet       = 5
+	perStreet       = 6
 )
 
 // look describes a junction in numbers of about 0 to 1. The streets that have
@@ -85,9 +85,11 @@ func (s *Sim) look(node int) (in learn.Input) {
 				})
 			}
 			const crowd = 10 // cars per lane that fill the 80 m
+			const widest = 3 // lanes
 			room := float64(len(lanes) * crowd)
 			copy(in[(i*streetsPerPhase+j)*perStreet:], []float64{
 				1, float64(near) / room, float64(standing) / room, min(1, longest/120), full / float64(max(1, near)),
+				float64(len(lanes)) / widest, // or a full wide street would look like a full narrow one
 			})
 		}
 	}

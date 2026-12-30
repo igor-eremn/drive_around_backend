@@ -19,7 +19,7 @@ import (
 // results, and nothing may be tuned on them.
 var (
 	trainingSeeds = []uint64{1, 2, 3, 4, 5, 6}
-	testSeeds     = []uint64{101, 102, 103, 104, 105, 106, 107, 108, 109, 110}
+	testSeeds     = []uint64{201, 202, 203, 204, 205, 206, 207, 208, 209, 210} // 101 to 110 tested the first network
 
 	// Every controller gets its best setting for each amount of traffic, as
 	// found with -tune on 29 December 2026.

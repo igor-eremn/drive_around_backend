@@ -38,7 +38,7 @@ neural network learns to answer it from experience. Nobody writes the rule by ha
 
 ```mermaid
 flowchart LR
-  A["What the light sees<br/>21 numbers"] --> B["Network<br/>32 cells in the middle"]
+  A["What the light sees<br/>25 numbers"] --> B["Network<br/>32 cells in the middle"]
   B --> C["Expected cost of keeping"]
   B --> D["Expected cost of switching"]
   C --> E{"Which is<br/>cheaper?"}
@@ -49,7 +49,7 @@ flowchart LR
 
 ### 1. What goes in
 
-A light sees only its own junction. For each of up to four streets it gets five numbers:
+A light sees only its own junction. For each of up to four streets it gets six numbers:
 
 | Number | Why it matters |
 |---|---|
@@ -58,17 +58,18 @@ A light sees only its own junction. For each of up to four streets it gets five 
 | Cars standing still | How much is waiting now |
 | How long the longest one has waited | So nobody is forgotten |
 | How full the road ahead is | Green is wasted if nobody can leave |
+| How many lanes it has | A full wide street holds more cars than a full narrow one |
 
-4 × 5 = 20, plus how long this green has lasted: **21 numbers**.
+4 × 6 = 24, plus how long this green has lasted: **25 numbers**.
 
 ### 2. What the network does
 
-It is arithmetic, nothing more. Each of the 32 cells in the middle multiplies all 21 inputs by its own
+It is arithmetic, nothing more. Each of the 32 cells in the middle multiplies all 25 inputs by its own
 *weights*, adds them up, and passes the sum on if it is above zero. The two outputs do the same with the
 32 cells. A large weight means "this matters".
 
-21 × 32 + 32 for the middle, and 32 × 2 + 2 for the outputs, make **770 numbers to learn**. That is the
-whole network. An answer takes about 740 multiplications.
+25 × 32 + 32 for the middle, and 32 × 2 + 2 for the outputs, make **898 numbers to learn**. That is the
+whole network. An answer takes about 860 multiplications.
 
 ### 3. What comes out
 
@@ -103,7 +104,7 @@ Everything stays in this repository, in plain Go, without a machine learning lib
 
 ```mermaid
 flowchart LR
-  T["cmd/train<br/>many cities, no graphics"] -- "writes" --> W["one JSON file<br/>770 numbers"]
+  T["cmd/train<br/>many cities, no graphics"] -- "writes" --> W["one JSON file<br/>898 numbers"]
   W -- "loaded by" --> S["the server"]
   W -- "tested by" --> B["cmd/bench"]
 ```
@@ -142,12 +143,13 @@ Average wait per trip, on 10 random seeds that are never used for training:
 
 | Cars | Tuned timer | Max-pressure | Learned |
 |---|---|---|---|
-| 300 | 38 s | 14 s | **13 s** |
-| 1,000 | 117 s | 90 s | **76 s** |
-| 1,500 | 174 s | 146 s | **131 s** |
-| 2,000 | 228 s | 192 s | **188 s** |
+| 300 | 38 s | **14 s** | **14 s** |
+| 1,000 | 119 s | 92 s | **76 s** |
+| 1,500 | 176 s | 146 s | **128 s** |
+| 2,000 | 229 s | 191 s | **173 s** |
 
-It beats both on the average. With 2,000 cars the worst wait is slightly higher than with the timer, 1,148 s against 1,127.
+It beats the timer everywhere, and max-pressure everywhere but in light traffic, where they tie. With 1,500 and 2,000 cars
+the worst wait is slightly higher than with the timer, 1,167 s against 1,109 with 2,000.
 The [full plan](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.md) has the training
 setup, the checks and the limits.
 

@@ -27,8 +27,8 @@ const (
 	leastRandom = 0.02    // ...and from halfway on
 )
 
-// Which network is best is decided on training seeds. The test seeds, 101 to
-// 110 in cmd/bench, must not appear here.
+// Which network is best is decided on training seeds. The test seeds
+// in cmd/bench, now and before, must not appear here.
 var (
 	checkSeeds = []uint64{1, 2}
 	checkCars  = []int{300, 1000, 1500, 2000}

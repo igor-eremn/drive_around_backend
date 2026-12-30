@@ -13,13 +13,13 @@ import (
 )
 
 const (
-	Inputs  = 21
+	Inputs  = 25
 	Hidden  = 32
 	Choices = 2
 
 	perCell   = Inputs + 1 // weights of a hidden cell, then its bias
 	perChoice = Hidden + 1
-	Size      = Hidden*perCell + Choices*perChoice // 770
+	Size      = Hidden*perCell + Choices*perChoice // 898
 )
 
 type Input [Inputs]float64
