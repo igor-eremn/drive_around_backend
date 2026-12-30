@@ -177,3 +177,13 @@ func TestCloseAndReopen(t *testing.T) {
 		t.Fatalf("still closed: %+v", left)
 	}
 }
+
+func TestTrainingIsCompared(t *testing.T) {
+	c := city.Build()
+	srv := New(c, sim.New(c, 50, 1))
+	cl := newClient(nil)
+	srv.handle(cl, []byte(`{"type":"splitTraining"}`))
+	if srv.other == nil || srv.change.Kind != "training" || !srv.sim.LearnedLights() || !srv.other.LearnedLights() {
+		t.Fatal("both sides should run on the network, before and after its training")
+	}
+}

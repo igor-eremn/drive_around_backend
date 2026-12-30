@@ -104,6 +104,7 @@ type Stats struct {
 	AvgSpeed float64 `json:"avgSpeed"` // km/h, driving cars
 	Flow     []int   `json:"flow"`     // by link, percent of free-flow speed, or -1 if closed
 	Stood    []int   `json:"stood"`    // by link, seconds all cars together have stood there
+	Finished []int   `json:"finished"` // by car, trips
 	Jam      *Jam    `json:"jam"`      // the worst one, if any
 
 	Closures []ClosureView `json:"closures"`
@@ -116,7 +117,9 @@ func (s *Sim) Stats() Stats {
 	defer s.mu.RUnlock()
 	st := Stats{Seconds: int(float64(s.steps) * Step), Trips: s.trips, Flow: make([]int, len(s.liveSeconds)), Stood: slices.Clone(s.stood)}
 	speed := 0.0
-	for _, c := range s.cars {
+	st.Finished = make([]int, len(s.cars))
+	for i, c := range s.cars {
+		st.Finished[i] = c.finished
 		if c.state != Driving {
 			continue
 		}
@@ -181,7 +184,7 @@ type Detail struct {
 	Flow     []int     `json:"flow"`     // by point of the route: percent of the free speed there
 	Jam      *Jam      `json:"jam"`      // the queue it stands in, if any
 	Crashed  bool      `json:"crashed"`
-	Siren    bool      `json:"siren"` // on its way to a crash, or there
+	Siren    bool      `json:"siren"`    // on its way to a crash, or there
 	Finished int       `json:"finished"` // trips; the same number means the same trip in another future
 }
 

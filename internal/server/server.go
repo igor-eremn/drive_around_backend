@@ -42,7 +42,7 @@ type Server struct {
 
 // change is what sets the other future apart.
 type change struct {
-	Kind  string `json:"kind"`  // "close" or "lights"
+	Kind  string `json:"kind"`  // "close", "lights" or "training"
 	Value int    `json:"value"` // a link of the closed street, or 1 for learned lights and 0 for the timer
 	Step  int    `json:"step"`  // when the futures split
 	Trips int    `json:"trips"` // finished until then
@@ -152,6 +152,10 @@ func (srv *Server) split(kind string, value int) error {
 		if err := setLights(other, value); err != nil {
 			return err
 		}
+	}
+	if kind == "training" { // both sides change: the network before its training, and after
+		srv.sim.SetController(sim.Learned{Net: learn.Untrained()})
+		other.SetController(sim.Learned{Net: learn.Trained()})
 	}
 	// Luck mustn't decide which future looks better.
 	srv.sim.SetCrashes(0)
@@ -270,6 +274,11 @@ func (srv *Server) handle(c *client, raw []byte) {
 		}
 	case "splitLights":
 		if err := srv.split("lights", cmd.Value); err != nil {
+			log.Printf("ignored: %v", err)
+			return
+		}
+	case "splitTraining":
+		if err := srv.split("training", 1); err != nil {
 			log.Printf("ignored: %v", err)
 			return
 		}

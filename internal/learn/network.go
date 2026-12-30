@@ -121,6 +121,12 @@ func Load(path string) (*Network, error) {
 	return n, nil
 }
 
+// trainedFrom is the seed the network in the app started its training with.
+const trainedFrom = 2
+
+// Untrained is that network before its first lesson: its weights are random.
+func Untrained() *Network { return New(trainedFrom) }
+
 //go:embed trained.json
 var trained []byte
 
