@@ -8,12 +8,32 @@ const (
 	switchGreen
 )
 
-// Learned lets a trained network decide.
+// Learned lets a trained network decide, except where the choice is obvious.
 type Learned struct{ Net *learn.Network }
 
 func (l Learned) wantsSwitch(s *Sim, node int) bool {
+	if change, sure := s.obvious(node); sure {
+		return change
+	}
 	seen := s.look(node)
 	return cheaper(l.Net.Costs(&seen)) == switchGreen
+}
+
+// obvious is sure when only one street has cars near: that street gets green.
+// Networks alone sometimes switched away from it, which cost the most on quiet
+// streets.
+func (s *Sim) obvious(node int) (change, sure bool) {
+	now := s.signals[node].phase
+	here, there := s.anyoneNear(node, now), s.anyoneNear(node, 1-now)
+	return there, here != there
+}
+
+func (s *Sim) anyoneNear(node, phase int) bool {
+	found := false
+	s.approaches(node, phase, func(lane int) {
+		s.nearJunction(lane, func(c *car) { found = found || s.nextConnector(c) != none })
+	})
+	return found
 }
 
 func cheaper(costs [learn.Choices]float64) int {
@@ -104,7 +124,8 @@ func (s *Sim) cost(node int) float64 {
 }
 
 // Student controls the lights of one city while a network is trained. It
-// sometimes tries something at random, and hands over what came of every choice.
+// sometimes tries something at random, and hands over what came of every choice
+// that wasn't obvious.
 type Student struct {
 	Net     *learn.Network
 	Explore float64 // chance of a random choice
@@ -119,6 +140,9 @@ func NewStudent(net *learn.Network, seed uint64, save func(learn.Moment)) *Stude
 }
 
 func (st *Student) wantsSwitch(s *Sim, node int) bool {
+	if change, sure := s.obvious(node); sure {
+		return change // the cost keeps counting for the last real choice
+	}
 	seen := s.look(node)
 	if m := st.open[node]; m != nil {
 		m.Next = seen

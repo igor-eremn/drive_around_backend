@@ -24,6 +24,7 @@ var (
 	// Every controller gets its best setting for each amount of traffic, as
 	// found with -tune on 29 December 2026.
 	loads = []load{
+		{cars: 300, timer: sim.Timer{Green: 10}, pressure: sim.MaxPressure{Margin: 0}},
 		{cars: 1000, timer: sim.Timer{Green: 15}, pressure: sim.MaxPressure{Margin: 0}},
 		{cars: 1500, timer: sim.Timer{Green: 15}, pressure: sim.MaxPressure{Margin: 0}},
 		{cars: 2000, timer: sim.Timer{Green: 12}, pressure: sim.MaxPressure{Margin: 1}},

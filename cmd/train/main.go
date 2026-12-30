@@ -31,7 +31,7 @@ const (
 // 110 in cmd/bench, must not appear here.
 var (
 	checkSeeds = []uint64{1, 2}
-	checkCars  = []int{1000, 1500, 2000}
+	checkCars  = []int{300, 1000, 1500, 2000}
 )
 
 // place is one practice city.
@@ -43,10 +43,10 @@ type place struct {
 }
 
 func main() {
-	rounds := flag.Int("rounds", 600, "rounds of practice and lessons; 0 only checks and saves the starting network")
+	rounds := flag.Int("rounds", 250, "rounds of practice and lessons; 0 only checks and saves the starting network")
 	cities := flag.Int("cities", max(1, runtime.NumCPU()-2), "cities practising at the same time, one per processor core")
 	seed := flag.Uint64("seed", 1, "for the starting weights and all random choices")
-	every := flag.Int("check", 50, "rounds between checks")
+	every := flag.Int("check", 25, "rounds between checks")
 	from := flag.String("from", "", "go on from this network instead of a random one")
 	out := flag.String("out", "lights.json", "where to save the best network")
 	flag.Parse()
@@ -78,7 +78,7 @@ func main() {
 		var wg sync.WaitGroup
 		for i, p := range places {
 			if p == nil || p.left <= 0 {
-				p = newPlace(world, net, born, 800+random.IntN(1201))
+				p = newPlace(world, net, born, 300+random.IntN(1701))
 				if places[i] == nil {
 					p.left = lifetime * (i + 1) / *cities // so they don't all start over together
 				}

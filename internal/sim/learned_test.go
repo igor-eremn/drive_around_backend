@@ -69,14 +69,15 @@ func TestStudentReportsWhatHappened(t *testing.T) {
 		if m.Cost > 0 {
 			costly++
 		}
-		switched := age(m.Next) < age(m.Seen) || seconds(m) > 5
+		older := age(m.Next) - age(m.Seen)
 		switch {
 		case m.Cost < 0 || m.Later <= 0 || m.Later >= 1:
 			t.Fatalf("impossible moment: %+v", m)
-		case m.Choice == switchGreen && seconds(m) != 10:
+		case m.Choice == switchGreen && seconds(m) < 10:
 			t.Fatalf("%d s between a switch and the next choice", seconds(m))
-		case m.Choice == keepGreen && !switched && math.Abs(age(m.Next)-age(m.Seen)-1) > 0.01:
-			t.Fatalf("a kept green went from %.1f to %.1f s", age(m.Seen), age(m.Next))
+		// Obvious choices in between aren't handed over. From 10 s on, one may have been a switch.
+		case m.Choice == keepGreen && seconds(m) < 10 && age(m.Next) < maxGreen && math.Abs(older-float64(seconds(m))) > 0.01:
+			t.Fatalf("a kept green went from %.1f to %.1f s in %d s", age(m.Seen), age(m.Next), seconds(m))
 		}
 	}
 	t.Logf("%d kept, %d switched, %d cost something", count[0], count[1], costly)
@@ -117,5 +118,49 @@ func TestSlowingDownCosts(t *testing.T) {
 	free, half, standing := at(1), at(0.5), at(0)
 	if free > 1e-9 || half <= 0 || math.Abs(standing-2*half) > 1e-9 {
 		t.Errorf("driving freely costs %g, at half speed %g, standing %g", free, half, standing)
+	}
+}
+
+// When only one street has cars near, it gets green whatever the network says.
+func TestObviousChoicesIgnoreTheNetwork(t *testing.T) {
+	t.Parallel()
+	s := New(city.Build(), 300, 5)
+	run(s, 5)
+	always := &learn.Network{}
+	always[learn.Size-1] = -1 // switching always looks cheaper
+	never := &learn.Network{} // a tie keeps the green
+	kept, switched := 0, 0
+	for node := range s.signals {
+		if !s.city.Nodes[node].Signal {
+			continue
+		}
+		var cars [phases]int
+		for phase := range phases {
+			s.approaches(node, phase, func(lane int) {
+				s.nearJunction(lane, func(c *car) {
+					if len(c.route) > 1 {
+						cars[phase]++
+					}
+				})
+			})
+		}
+		green, red := cars[s.signals[node].phase], cars[1-s.signals[node].phase]
+		switch {
+		case green > 0 && red == 0:
+			kept++
+			if (Learned{always}).wantsSwitch(s, node) {
+				t.Errorf("junction %d: turns red for the only street with cars", node)
+			}
+		case green == 0 && red > 0:
+			switched++
+			if !(Learned{never}).wantsSwitch(s, node) {
+				t.Errorf("junction %d: stays green for an empty street", node)
+			}
+		case !(Learned{always}).wantsSwitch(s, node) || (Learned{never}).wantsSwitch(s, node):
+			t.Errorf("junction %d: the network doesn't decide", node)
+		}
+	}
+	if kept == 0 || switched == 0 {
+		t.Errorf("nothing tested: %d kept, %d switched", kept, switched)
 	}
 }

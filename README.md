@@ -24,7 +24,8 @@ Add `-tune` to compare settings on the training seeds instead.
 
 ## Learning traffic lights
 
-> **Status, 29 December 2026: it beats both opponents on training traffic, except in light traffic.** The final
+> **Status, 29 December 2026: on training traffic it beats both opponents with 1,000 to 2,000 cars, and
+> draws with max-pressure at 300.** The final
 > test on unseen traffic is still to come, and the app doesn't use the network yet. Videos: [the first run](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4),
 > [what went wrong with longer runs](https://github.com/igor-eremn/drive_around/blob/main/docs/training-progress.mp4), [the road sensor test](https://github.com/igor-eremn/drive_around/blob/main/docs/road-sensors.mp4).
 > There is a [three-minute video](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.mp4)
@@ -75,6 +76,9 @@ whole network. An answer takes about 740 multiplications.
 Two guesses: what keeping will cost, and what switching will cost. *Cost* counts, every second, how much
 slower than usual each car near the junction drives, up to a full point when it stands, plus extra for a very long wait. The light picks the cheaper choice.
 
+One case is not left to the network: if only one street has cars nearby, a plain rule gives it green. Networks alone
+sometimes got that wrong, which cost the most on quiet streets.
+
 ### 4. How it learns
 
 The weights start random, so the first choices are bad. Then, over and over:
@@ -121,10 +125,10 @@ go run ./cmd/train                      # saves the best network in lights.json
 go run ./cmd/bench -lights lights.json  # the final test, against the timer and max-pressure
 ```
 
-Every round, one city on almost every processor core runs for a minute, and then the network takes 500 lessons. Every 50
+Every round, one city on almost every processor core runs for a minute, and then the network takes 500 lessons. Every 25
 rounds it is checked on training seeds and saved if it is the best so far, so stopping early loses little.
-`-rounds 0` only checks and saves the random starting network, which waits about 425 s per trip: far worse
-than the timer, as it should be.
+`-rounds 0` only checks and saves the random starting network, which waits far longer than
+the timer, as it should.
 
 ### 6. What it can't do
 
@@ -137,6 +141,7 @@ Average wait per trip, on 10 random seeds that are never used for training:
 
 | Cars | Tuned timer | Max-pressure | Learned |
 |---|---|---|---|
+| 300 | ? | ? | ? |
 | 1,000 | 117 s | 90 s | ? |
 | 1,500 | 174 s | 146 s | ? |
 | 2,000 | 228 s | 192 s | ? |
