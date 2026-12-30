@@ -161,7 +161,7 @@ Each package only uses the ones above it.
 | `internal/city` | Builds the static world: roads, lanes, junctions, parking, bus stops, buildings |
 | `internal/route` | A\* over the road network |
 | `internal/learn` | The neural network and its learning step. Knows nothing about traffic |
-| `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `signal.go` holds the light controllers, `learned.go` connects them to the network, `measure.go` sums up a run, `closure.go` closes and reopens streets, `future.go` copies the city |
+| `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `signal.go` holds the light controllers, `learned.go` connects them to the network, `junction.go` explains what a light decides, `measure.go` sums up a run, `closure.go` closes and reopens streets, `future.go` copies the city |
 | `internal/server` | Clock, message encoding, WebSocket |
 
 To change the city, edit the tables at the top of [internal/city/plan.go](internal/city/plan.go):

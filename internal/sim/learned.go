@@ -26,7 +26,6 @@ const soon = 10.0 // seconds; a light needs 4.5 to change, and drivers brake ear
 // needn't brake.
 func (s *Sim) obvious(node int) (change, sure bool) {
 	now := s.signals[node].phase
-	near := func(_ *car, left float64) bool { return left <= pressureReach }
 	here, there := s.anyone(node, now, near), s.anyone(node, 1-now, near)
 	if !here && !there {
 		arriving := func(c *car, left float64) bool { return left < soon*max(1, c.v) }
@@ -34,6 +33,8 @@ func (s *Sim) obvious(node int) (change, sure bool) {
 	}
 	return there, here != there
 }
+
+func near(_ *car, left float64) bool { return left <= pressureReach }
 
 // anyone looks for a car that will cross the junction and fits. left is how
 // far it still has to go.

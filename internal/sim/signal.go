@@ -25,8 +25,9 @@ const (
 // the street crossing it.
 type signal struct {
 	phase int
-	light Light   // of the current phase; the other phase is always red
-	since float64 // seconds since the light last changed
+	light Light    // of the current phase; the other phase is always red
+	since float64  // seconds since the light last changed
+	last  Decision // why it last switched
 }
 
 func (s *signal) show(phase int) Light {
@@ -57,6 +58,7 @@ func (s *Sim) stepSignals() {
 				continue
 			}
 			if (over(maxGreen) && s.someoneWaits(node, 1-sig.phase)) || s.control.wantsSwitch(s, node) {
+				sig.last = s.explain(node)
 				sig.light, sig.since = Yellow, 0
 			}
 		case Yellow:
@@ -107,9 +109,20 @@ func (t Timer) wantsSwitch(s *Sim, node int) bool {
 // phase follows the clock. Junctions start at different points in the cycle,
 // so the whole city doesn't switch at once.
 func (t Timer) phase(node int, seconds float64) int {
-	half := t.Green + yellowTime + allRedTime
+	return int(t.turns(node, seconds)) % phases
+}
+
+// left is how many seconds the phase still has.
+func (t Timer) left(node int, seconds float64) float64 {
+	_, part := math.Modf(t.turns(node, seconds))
+	return (1 - part) * t.half()
+}
+
+func (t Timer) half() float64 { return t.Green + yellowTime + allRedTime }
+
+func (t Timer) turns(node int, seconds float64) float64 {
 	_, offset := math.Modf(float64(node) * math.Phi)
-	return int(seconds/half+offset*phases) % phases
+	return seconds/t.half() + offset*phases
 }
 
 // MaxPressure gives green to the street with the most cars at the junction,

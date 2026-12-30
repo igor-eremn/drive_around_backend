@@ -57,7 +57,7 @@ func TestCommands(t *testing.T) {
 	world := city.Build()
 	srv := New(world, sim.New(world, 50, 1))
 	c := newClient(nil)
-	for _, raw := range []string{`{`, `{"type":"speed","value":3}`, `{"type":"nope"}`, `{"type":"watch","value":99999}`} {
+	for _, raw := range []string{`{`, `{"type":"speed","value":3}`, `{"type":"nope"}`, `{"type":"watch","value":99999}`, `{"type":"watchLight","value":99999}`, `{"type":"watchLight","value":-7}`} {
 		srv.handle(c, []byte(raw))
 	}
 	if srv.speed.Load() != 1 || srv.sim.CarCount() != 50 {
@@ -128,6 +128,23 @@ func TestLearnedLights(t *testing.T) {
 	do(`{"type":"splitLights","value":0}`)
 	if srv.other == nil || srv.other.LearnedLights() {
 		t.Fatal("couldn't compare with the timer again")
+	}
+}
+
+func TestWatchLight(t *testing.T) {
+	world := city.Build()
+	srv := New(world, sim.New(world, 50, 1))
+	c := newClient(nil)
+	for id, node := range world.Nodes {
+		srv.handle(c, []byte(fmt.Sprintf(`{"type":"watchLight","value":%d}`, id)))
+		if got := len(c.send) == 1; got != node.Signal {
+			t.Fatalf("junction %d: sent %v, has a light %v", id, got, node.Signal)
+		}
+		if len(c.send) > 0 {
+			if m := <-c.send; !bytes.Contains(m.payload, []byte(`"type":"junction"`)) {
+				t.Fatalf("got %s", m.payload)
+			}
+		}
 	}
 }
 

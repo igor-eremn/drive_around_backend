@@ -124,6 +124,9 @@ func sendWatched(c *client, futures []*sim.Sim) {
 		if detail, ok := s.Detail(int(c.watch.Load())); ok {
 			c.push(jsonMessage("car", inFuture[sim.Detail]{i, detail}))
 		}
+		if junction, ok := s.Junction(int(c.light.Load())); ok {
+			c.push(jsonMessage("junction", inFuture[sim.Junction]{i, junction}))
+		}
 	}
 }
 
@@ -227,6 +230,10 @@ func (srv *Server) handle(c *client, raw []byte) {
 	switch cmd.Type {
 	case "watch":
 		c.watch.Store(int64(cmd.Value))
+		sendWatched(c, srv.futures())
+		return
+	case "watchLight":
+		c.light.Store(int64(cmd.Value))
 		sendWatched(c, srv.futures())
 		return
 	case "splitClose":

@@ -13,11 +13,13 @@ type client struct {
 	conn  net.Conn
 	send  chan message
 	watch atomic.Int64 // car this tab follows, or -1
+	light atomic.Int64 // junction this tab looks at, or -1
 }
 
 func newClient(conn net.Conn) *client {
 	c := &client{conn: conn, send: make(chan message, 64)}
 	c.watch.Store(-1)
+	c.light.Store(-1)
 	return c
 }
 
