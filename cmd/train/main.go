@@ -97,6 +97,8 @@ func main() {
 			p.moments = p.moments[:0]
 			p.left -= practice
 		}
+		// Big steps first, small ones at the end, so the network settles.
+		learner.Pace = learn.Pace * (1 - 0.95*float64(round)/float64(*rounds))
 		off := 0.0
 		for range lessons {
 			off += learner.Learn() / lessons

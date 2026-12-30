@@ -83,25 +83,24 @@ func (s *Sim) streets(node, phase int) [streetsPerPhase]int {
 
 const (
 	costScale    = 0.01 // keeps the numbers the network must guess small
-	waitCosts    = 30.0 // seconds of the longest wait that cost as much as one more car
-	stillMatters = 0.98 // of a cost one second later
+	waitCosts    = 30.0 // seconds of the longest wait that cost as much as one more standing car
+	stillMatters = 0.90 // of a cost one second later; looking further did worse
 )
 
-// cost is how bad one second at a junction is: every standing car counts, and
-// the longest wait counts extra, so nobody is forgotten.
+// cost is how bad one second at a junction is: every car counts by how much
+// slower than usual it drives, up to 1 when it stands. The longest wait counts
+// extra, so nobody is forgotten.
 func (s *Sim) cost(node int) float64 {
-	standing, longest := 0.0, 0.0
+	slowed, longest := 0.0, 0.0
 	for phase := range phases {
 		s.approaches(node, phase, func(lane int) {
 			s.nearJunction(lane, func(c *car) {
-				if c.held > 0 {
-					standing++
-				}
+				slowed += max(0, 1-c.v/(s.city.Lanes[lane].Speed*c.pace))
 				longest = max(longest, c.held)
 			})
 		})
 	}
-	return costScale * (standing + longest/waitCosts)
+	return costScale * (slowed + longest/waitCosts)
 }
 
 // Student controls the lights of one city while a network is trained. It

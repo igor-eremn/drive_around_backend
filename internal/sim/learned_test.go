@@ -99,3 +99,23 @@ func TestPracticeMatchesTheRealThing(t *testing.T) {
 		}
 	}
 }
+
+// Driving slower than usual must cost something, and standing the most.
+func TestSlowingDownCosts(t *testing.T) {
+	t.Parallel()
+	s := New(city.Build(), 1000, 4)
+	run(s, 5)
+	at := func(share float64) (total float64) {
+		for _, c := range s.cars {
+			c.held, c.v = 0, share*s.city.Lanes[c.lane].Speed*c.pace
+		}
+		for node := range s.signals {
+			total += s.cost(node)
+		}
+		return total
+	}
+	free, half, standing := at(1), at(0.5), at(0)
+	if free > 1e-9 || half <= 0 || math.Abs(standing-2*half) > 1e-9 {
+		t.Errorf("driving freely costs %g, at half speed %g, standing %g", free, half, standing)
+	}
+}

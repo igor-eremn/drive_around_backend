@@ -24,9 +24,9 @@ Add `-tune` to compare settings on the training seeds instead.
 
 ## Learning traffic lights
 
-> **Status, 29 December 2026: it learns, final test still to come.** A first run of 85 seconds cut the
-> average wait from 425 s to 132 s on training traffic ([video](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4)).
-> The app doesn't use the network yet.
+> **Status, 29 December 2026: it beats both opponents on training traffic, except in light traffic.** The final
+> test on unseen traffic is still to come, and the app doesn't use the network yet. Videos: [the first run](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4),
+> [what went wrong with longer runs](https://github.com/igor-eremn/drive_around/blob/main/docs/training-progress.mp4), [the road sensor test](https://github.com/igor-eremn/drive_around/blob/main/docs/road-sensors.mp4).
 > There is a [three-minute video](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.mp4)
 > about this section, made just before the network was built.
 
@@ -72,8 +72,8 @@ whole network. An answer takes about 740 multiplications.
 
 ### 3. What comes out
 
-Two guesses: what keeping will cost, and what switching will cost. *Cost* counts the cars standing still at the
-junction, every second, plus extra for a very long wait. The light picks the cheaper choice.
+Two guesses: what keeping will cost, and what switching will cost. *Cost* counts, every second, how much
+slower than usual each car near the junction drives, up to a full point when it stands, plus extra for a very long wait. The light picks the cheaper choice.
 
 ### 4. How it learns
 

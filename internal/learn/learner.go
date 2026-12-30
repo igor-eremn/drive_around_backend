@@ -16,14 +16,17 @@ type Moment struct {
 
 const (
 	batch     = 64
-	pace      = 5e-4  // how far one lesson moves the weights
 	guidePace = 0.005 // how fast the guide follows the network
 )
+
+// Pace is how far one lesson moves the weights at first.
+const Pace = 5e-4
 
 // Learner improves a network with Q-learning: a choice costs what happened
 // until the next one, plus what the best next choice is expected to cost.
 type Learner struct {
-	Net *Network
+	Net  *Network
+	Pace float64 // lower it towards the end, so the network settles
 
 	// guide is a slow copy that judges the next choice. If the network judged
 	// itself, every lesson would move its own target.
@@ -40,7 +43,7 @@ type Learner struct {
 
 // NewLearner starts with this network and remembers up to size moments.
 func NewLearner(net *Network, size int, seed uint64) *Learner {
-	return &Learner{Net: net, guide: *net, memory: make([]Moment, 0, size), random: rand.New(rand.NewPCG(seed, 1))}
+	return &Learner{Net: net, Pace: Pace, guide: *net, memory: make([]Moment, 0, size), random: rand.New(rand.NewPCG(seed, 1))}
 }
 
 func (l *Learner) Remember(m Moment) {
@@ -75,7 +78,7 @@ func (l *Learner) Learn() float64 {
 		g := slope[i] / batch
 		l.mean[i] = keepMean*l.mean[i] + (1-keepMean)*g
 		l.square[i] = keepSquare*l.square[i] + (1-keepSquare)*g*g
-		l.Net[i] -= pace * (l.mean[i] / fixMean) / (math.Sqrt(l.square[i]/fixSquare) + 1e-8)
+		l.Net[i] -= l.Pace * (l.mean[i] / fixMean) / (math.Sqrt(l.square[i]/fixSquare) + 1e-8)
 		l.guide[i] += guidePace * (l.Net[i] - l.guide[i])
 	}
 	return total / batch
