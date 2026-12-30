@@ -27,6 +27,17 @@ func TestCloneGoesOnIdentically(t *testing.T) {
 	if reflect.DeepEqual(a.Frame(), b.Frame()) {
 		t.Fatal("moving the copy moved the original")
 	}
+	was, now := a.Stats().Stood, b.Stats().Stood
+	more := 0
+	for i := range was {
+		if now[i] < was[i] {
+			t.Fatal("standing time went down")
+		}
+		more += now[i] - was[i]
+	}
+	if limit := 800 * 30; more == 0 || more > limit {
+		t.Fatalf("800 cars stood %d s in half a minute, want 1 to %d", more, limit)
+	}
 }
 
 func TestClosedStreetEmptiesAndTrafficGoesOn(t *testing.T) {

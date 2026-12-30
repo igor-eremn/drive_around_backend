@@ -49,6 +49,7 @@ type Sim struct {
 
 	freeSeconds []float64 // by link, on an empty road
 	liveSeconds []float64 // by link, in current traffic
+	stood       []int     // by link, seconds all cars together have stood there
 	closed      []bool    // by link
 	closures    []closure
 	navigation  int // percent of drivers who know the traffic
@@ -90,6 +91,7 @@ func (s *Sim) reset(carCount int) {
 		s.freeSeconds[i] = s.emptyRoad(i)
 	}
 	s.liveSeconds = slices.Clone(s.freeSeconds)
+	s.stood = make([]int, len(s.city.Links))
 
 	s.signals = make([]signal, len(s.city.Nodes))
 	for i := range s.signals {
@@ -292,7 +294,8 @@ func (s *Sim) seconds(c *car) []float64 {
 	return s.freeSeconds
 }
 
-// measureTraffic updates how long each link takes from the cars now on it.
+// measureTraffic updates how long each link takes from the cars now on it, and
+// counts those standing. It runs once a second.
 func (s *Sim) measureTraffic() {
 	for i, link := range s.city.Links {
 		cars, speed := 0, 0.0
@@ -300,6 +303,9 @@ func (s *Sim) measureTraffic() {
 			for _, c := range s.onLane[lane] {
 				cars++
 				speed += c.v
+				if c.held > 0 {
+					s.stood[i]++
+				}
 			}
 		}
 		now := s.freeSeconds[i]

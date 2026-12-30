@@ -2,6 +2,7 @@ package sim
 
 import (
 	"math"
+	"slices"
 
 	"backend/internal/city"
 	"backend/internal/geom"
@@ -94,6 +95,7 @@ type Stats struct {
 	Waited   float64 `json:"waited"`   // the same, summed over every finished trip
 	AvgSpeed float64 `json:"avgSpeed"` // km/h, driving cars
 	Flow     []int   `json:"flow"`     // by link, percent of free-flow speed, or -1 if closed
+	Stood    []int   `json:"stood"`    // by link, seconds all cars together have stood there
 	Jam      *Jam    `json:"jam"`      // the worst one, if any
 
 	Closures []ClosureView `json:"closures"`
@@ -103,7 +105,7 @@ type Stats struct {
 func (s *Sim) Stats() Stats {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	st := Stats{Seconds: int(float64(s.steps) * Step), Trips: s.trips, Flow: make([]int, len(s.liveSeconds))}
+	st := Stats{Seconds: int(float64(s.steps) * Step), Trips: s.trips, Flow: make([]int, len(s.liveSeconds)), Stood: slices.Clone(s.stood)}
 	speed := 0.0
 	for _, c := range s.cars {
 		if c.state != Driving {
