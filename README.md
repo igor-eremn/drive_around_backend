@@ -33,7 +33,7 @@ Add `-tune` to compare settings on the training seeds instead.
 **The problem.** With 2,000 cars, about half of the drivers are standing still. A timer gives both streets
 the same green, even when one is empty and the other has a long queue.
 
-![A junction with waiting cars, the 25 numbers the light sees, the network, and the cheaper of two choices](https://raw.githubusercontent.com/igor-eremn/drive_around/new-look/docs/images/drawing-light.svg)
+![A junction with waiting cars, the 25 numbers the light sees, the network, and the cheaper of two choices](https://raw.githubusercontent.com/igor-eremn/drive_around/main/docs/images/drawing-light.svg)
 
 **The idea.** Once a second, every traffic light answers one question: *keep this green, or switch?* A small
 neural network learns to answer it from experience. Nobody writes the rule by hand.
