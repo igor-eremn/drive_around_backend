@@ -97,6 +97,9 @@ func (s *Sim) someoneWaits(node, phase int) bool {
 // Timer gives both streets the same green, whatever the traffic.
 type Timer struct{ Green float64 }
 
+// DefaultTimer is the best one for 2,000 cars, found on training traffic.
+var DefaultTimer = Timer{Green: 12}
+
 func (t Timer) wantsSwitch(s *Sim, node int) bool {
 	return t.phase(node, float64(s.steps)*Step) != s.signals[node].phase
 }

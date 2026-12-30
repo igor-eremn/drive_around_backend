@@ -91,6 +91,7 @@ type Stats struct {
 	Waiting  int     `json:"waiting"`
 	Trips    int     `json:"trips"`
 	AvgWait  float64 `json:"avgWait"`  // seconds standing still, recent trips
+	Waited   float64 `json:"waited"`   // the same, summed over every finished trip
 	AvgSpeed float64 `json:"avgSpeed"` // km/h, driving cars
 	Flow     []int   `json:"flow"`     // by link, percent of free-flow speed, or -1 if closed
 	Jam      *Jam    `json:"jam"`      // the worst one, if any
@@ -117,6 +118,7 @@ func (s *Sim) Stats() Stats {
 	if st.Driving > 0 {
 		st.AvgSpeed = math.Round(speed / float64(st.Driving) * 3.6)
 	}
+	st.Waited = math.Round(s.tally.waited)
 	for _, w := range s.waits {
 		st.AvgWait += w
 	}
@@ -253,6 +255,14 @@ func (s *Sim) SetController(c Controller) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.control = c
+}
+
+// LearnedLights says whether a trained network runs the lights.
+func (s *Sim) LearnedLights() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, learned := s.control.(Learned)
+	return learned
 }
 
 func (s *Sim) CarCount() int {

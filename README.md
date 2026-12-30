@@ -25,7 +25,7 @@ Add `-tune` to compare settings on the training seeds instead.
 ## Learning traffic lights
 
 > **Status, 29 December 2026: in the final test it waits less than both opponents, from 300 to
-> 2,000 cars.** The app doesn't use the network yet. Videos: [the first run](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4),
+> 2,000 cars.** In the app: *What if… learned lights take over*. Videos: [the first run](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4),
 > [what went wrong with longer runs](https://github.com/igor-eremn/drive_around/blob/main/docs/training-progress.mp4), [the road sensor test](https://github.com/igor-eremn/drive_around/blob/main/docs/road-sensors.mp4).
 > There is a [three-minute video](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.mp4)
 > about this section, made just before the network was built.
@@ -115,8 +115,9 @@ flowchart LR
 | Benchmark | `cmd/bench` | Exists |
 | Network, learning step and memory | `internal/learn` | Exists |
 | What a light sees, and what a choice cost | `internal/sim/learned.go` | Exists |
-| Training program | `cmd/train` | Exists, one short run done |
-| Learned lights in the app | `internal/server` | Planned |
+| Training program | `cmd/train` | Exists |
+| The trained network, part of the program | `internal/learn/trained.json` | Exists |
+| Learned lights in the app | `internal/server`, `splitLights` | Exists |
 
 You start training by hand, with the laptop plugged in. The server never trains.
 

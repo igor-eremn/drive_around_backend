@@ -65,7 +65,7 @@ type Sim struct {
 
 // New starts a city. The same seed always gives the same traffic.
 func New(c *city.City, carCount int, seed uint64) *Sim {
-	s := &Sim{seed: seed, control: Timer{Green: 18}, city: c, planner: route.NewPlanner(c.Network), navigation: DefaultNavigation}
+	s := &Sim{seed: seed, control: DefaultTimer, city: c, planner: route.NewPlanner(c.Network), navigation: DefaultNavigation}
 	stops := []int{}
 	for i, spot := range c.Spots {
 		if spot.Bus {

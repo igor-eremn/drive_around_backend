@@ -100,6 +100,37 @@ func TestFutures(t *testing.T) {
 	}
 }
 
+func TestLearnedLights(t *testing.T) {
+	world := city.Build()
+	srv := New(world, sim.New(world, 50, 1))
+	c := newClient(nil)
+	do := func(raw string) { srv.handle(c, []byte(raw)) }
+
+	do(`{"type":"splitLights","value":7}`)
+	if srv.other != nil {
+		t.Fatal("split over lights that don't exist")
+	}
+	do(`{"type":"splitLights","value":1}`)
+	if srv.other == nil || !srv.other.LearnedLights() || srv.sim.LearnedLights() {
+		t.Fatal("only the second future should have learned lights")
+	}
+	for _, s := range srv.futures() {
+		s.Advance(6000)
+		if got := s.Stats(); got.Trips <= srv.change.Trips || got.Waited <= srv.change.Waited {
+			t.Fatalf("nothing counted since the split: %+v", got)
+		}
+	}
+	do(`{"type":"keep","value":1}`)
+	do(`{"type":"restart"}`)
+	if !srv.sim.LearnedLights() {
+		t.Fatal("the learned lights weren't kept")
+	}
+	do(`{"type":"splitLights","value":0}`)
+	if srv.other == nil || srv.other.LearnedLights() {
+		t.Fatal("couldn't compare with the timer again")
+	}
+}
+
 func TestCloseAndReopen(t *testing.T) {
 	world := city.Build()
 	srv := New(world, sim.New(world, 50, 1))

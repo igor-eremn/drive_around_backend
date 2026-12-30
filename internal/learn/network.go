@@ -4,6 +4,7 @@
 package learn
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -113,12 +114,32 @@ func Load(path string) (*Network, error) {
 	if err != nil {
 		return nil, err
 	}
-	var f file
-	if err := json.Unmarshal(data, &f); err != nil {
+	n, err := parse(data)
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	return n, nil
+}
+
+//go:embed trained.json
+var trained []byte
+
+// Trained is the network that passed the final test. It is part of the program.
+func Trained() *Network {
+	n, err := parse(trained)
+	if err != nil {
+		panic(err) // the file was damaged before building
+	}
+	return n
+}
+
+func parse(data []byte) (*Network, error) {
+	var f file
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, err
+	}
 	if f.Inputs != Inputs || f.Hidden != Hidden || len(f.Weights) != Size {
-		return nil, fmt.Errorf("%s: a network of %d inputs, %d cells and %d weights doesn't fit", path, f.Inputs, f.Hidden, len(f.Weights))
+		return nil, fmt.Errorf("a network of %d inputs, %d cells and %d weights doesn't fit", f.Inputs, f.Hidden, len(f.Weights))
 	}
 	return (*Network)(f.Weights), nil
 }

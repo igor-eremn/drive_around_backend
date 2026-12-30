@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"backend/internal/city"
+	"backend/internal/learn"
 	"backend/internal/sim"
 )
 
@@ -33,10 +34,12 @@ type Server struct {
 
 // change is what sets the other future apart.
 type change struct {
-	Kind  string `json:"kind"`  // "close" or "navigation"
-	Value int    `json:"value"` // a link of the closed street, or a percentage
+	Kind  string `json:"kind"`  // "close", "navigation" or "lights"
+	Value int    `json:"value"` // a link of the closed street, a percentage, or 1 for learned lights and 0 for the timer
 	Step  int    `json:"step"`  // when the futures split
 	Trips int    `json:"trips"` // finished until then
+
+	Waited float64 `json:"waited"` // seconds, on those trips
 }
 
 func New(c *city.City, s *sim.Sim) *Server {
@@ -99,6 +102,7 @@ type state struct {
 	Speed      int     `json:"speed"`
 	Paused     bool    `json:"paused"`
 	Navigation int     `json:"navigation"` // percent of drivers
+	Learned    bool    `json:"learned"`    // a trained network runs the lights, not the timer
 	Cars       int     `json:"cars"`
 	MaxCars    int     `json:"maxCars"`
 	Split      *change `json:"split"` // null while there is one future
@@ -110,7 +114,7 @@ func (srv *Server) state() message {
 		split = &srv.change
 	}
 	return jsonMessage("state", state{
-		Speed: int(srv.speed.Load()), Paused: srv.sim.Paused(), Navigation: srv.sim.Navigation(),
+		Speed: int(srv.speed.Load()), Paused: srv.sim.Paused(), Navigation: srv.sim.Navigation(), Learned: srv.sim.LearnedLights(),
 		Cars: srv.sim.CarCount(), MaxCars: sim.MaxCars, Split: split,
 	})
 }
@@ -134,9 +138,15 @@ func (srv *Server) split(kind string, value int) error {
 	case "navigation":
 		other.SetNavigation(value)
 		value = other.Navigation()
+	case "lights":
+		if value == 1 {
+			other.SetController(sim.Learned{Net: learn.Trained()})
+		} else {
+			other.SetController(sim.DefaultTimer)
+		}
 	}
 	stats := srv.sim.Stats()
-	srv.other, srv.change = other, change{kind, value, srv.sim.Frame().Step, stats.Trips}
+	srv.other, srv.change = other, change{kind, value, srv.sim.Frame().Step, stats.Trips, stats.Waited}
 	return nil
 }
 
@@ -226,6 +236,12 @@ func (srv *Server) handle(c *client, raw []byte) {
 		}
 	case "splitNavigation":
 		_ = srv.split("navigation", cmd.Value) // always possible
+	case "splitLights":
+		if cmd.Value != 0 && cmd.Value != 1 {
+			log.Printf("ignored unknown lights %d", cmd.Value)
+			return
+		}
+		_ = srv.split("lights", cmd.Value) // always possible
 	case "keep": // go on with one future: 0 as it was, 1 changed
 		if cmd.Value == 1 && srv.other != nil {
 			srv.sim = srv.other
