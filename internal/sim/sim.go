@@ -52,7 +52,10 @@ type Sim struct {
 	stood       []int     // by link, seconds all cars together have stood there
 	closed      []bool    // by link
 	closures    []closure
-	navigation  int // percent of drivers who know the traffic
+	crashRate   int // per hour
+	wrecks      []crash
+	chance      source // decides when and where they happen
+	navigation  int    // percent of drivers who know the traffic
 
 	seed    uint64
 	control Controller
@@ -90,6 +93,7 @@ func (s *Sim) reset(carCount int) {
 	for i := range s.city.Links {
 		s.freeSeconds[i] = s.emptyRoad(i)
 	}
+	s.wrecks, s.chance = nil, source{s.seed ^ 0xc4a5}
 	s.liveSeconds = slices.Clone(s.freeSeconds)
 	s.stood = make([]int, len(s.city.Links))
 
@@ -130,6 +134,12 @@ func (s *Sim) emptyRoad(link int) float64 {
 }
 
 func kindFor(i int) Kind {
+	switch i % 200 {
+	case 60:
+		return Ambulance
+	case 160:
+		return Police
+	}
 	pick := i * 37 % 100 // spreads the kinds evenly at any car count
 	for k, spec := range kinds {
 		if pick < spec.share {
@@ -162,6 +172,7 @@ func (s *Sim) step() {
 	if s.steps%10 == 0 {
 		s.measureTraffic()
 		s.tendClosures()
+		s.tendCrashes()
 	}
 
 	for _, c := range s.cars {
@@ -171,7 +182,7 @@ func (s *Sim) step() {
 		}
 		if (s.steps+c.id)%int(rerouteEvery/Step) == 0 {
 			s.avoidClosed(c)
-			if s.navigates(c) {
+			if s.navigates(c) || c.siren {
 				s.reroute(c)
 			}
 		}
@@ -345,7 +356,7 @@ func (s *Sim) routeCost(path []int) float64 {
 func (s *Sim) toSpot(c *car) (float64, bool) {
 	spot := s.city.Spots[c.spot]
 	left := spot.S - c.s
-	return left, len(c.route) == 1 && c.lane == spot.Lane && left > -1
+	return left, !c.siren && len(c.route) == 1 && c.lane == spot.Lane && left > -1
 }
 
 func (s *Sim) leaveLane(c *car) {

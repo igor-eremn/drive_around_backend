@@ -19,6 +19,8 @@ const (
 	FlagRight
 	FlagWaiting
 	FlagJammed // part of a big jam
+	FlagCrashed
+	FlagSiren
 )
 
 type CarView struct {
@@ -83,6 +85,12 @@ func (c *car) flags() Flags {
 	if c.held > 0 {
 		f |= FlagWaiting
 	}
+	if c.crashed {
+		f |= FlagCrashed
+	}
+	if c.siren {
+		f |= FlagSiren
+	}
 	return f
 }
 
@@ -100,6 +108,7 @@ type Stats struct {
 
 	Closures []ClosureView `json:"closures"`
 	BigJams  int           `json:"bigJams"` // jams of ten cars or more
+	Crashes  []CrashView   `json:"crashes"`
 }
 
 func (s *Sim) Stats() Stats {
@@ -132,6 +141,7 @@ func (s *Sim) Stats() Stats {
 	}
 	st.Jam = s.worstJam()
 	st.BigJams = len(s.bigJams().held)
+	st.Crashes = s.crashViews()
 	st.Closures = make([]ClosureView, len(s.closures))
 	for i, c := range s.closures {
 		v := ClosureView{ID: c.id, Links: c.links, State: c.state, Ends: -1, Street: s.city.Roads[s.city.Links[c.id].Road].Name, Blocks: c.blocks, Of: c.of,

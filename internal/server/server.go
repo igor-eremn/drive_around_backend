@@ -22,11 +22,18 @@ var speeds = []int{1, 2, 4, 8}
 
 const minFrame = 50 * time.Millisecond
 
+const (
+	defaultCrashes = 8
+	mostCrashes    = 60
+)
+
 type Server struct {
 	mu     sync.Mutex // guards the futures, and keeps both on the same step
 	sim    *sim.Sim
 	other  *sim.Sim // the changed future, or nil
 	change change
+
+	crashes int // per hour of city time, except during a comparison
 
 	city  message // the same for every client, encoded once
 	hub   hub
@@ -44,7 +51,8 @@ type change struct {
 }
 
 func New(c *city.City, s *sim.Sim) *Server {
-	srv := &Server{sim: s, hub: hub{clients: map[*client]bool{}}}
+	srv := &Server{sim: s, crashes: defaultCrashes, hub: hub{clients: map[*client]bool{}}}
+	srv.oneFuture()
 	srv.city = jsonMessage("city", encodeCity(c, sim.Kinds()))
 	srv.speed.Store(1)
 	return srv
@@ -103,6 +111,7 @@ type state struct {
 	Speed      int     `json:"speed"`
 	Paused     bool    `json:"paused"`
 	Navigation int     `json:"navigation"` // percent of drivers
+	Crashes    int     `json:"crashes"`    // per hour of city time
 	Learned    bool    `json:"learned"`    // a trained network runs the lights, not the timer
 	Cars       int     `json:"cars"`
 	MaxCars    int     `json:"maxCars"`
@@ -115,7 +124,7 @@ func (srv *Server) state() message {
 		split = &srv.change
 	}
 	return jsonMessage("state", state{
-		Speed: int(srv.speed.Load()), Paused: srv.sim.Paused(), Navigation: srv.sim.Navigation(), Learned: srv.sim.LearnedLights(),
+		Speed: int(srv.speed.Load()), Paused: srv.sim.Paused(), Navigation: srv.sim.Navigation(), Crashes: srv.crashes, Learned: srv.sim.LearnedLights(),
 		Cars: srv.sim.CarCount(), MaxCars: sim.MaxCars, Split: split,
 	})
 }
@@ -144,9 +153,18 @@ func (srv *Server) split(kind string, value int) error {
 			return err
 		}
 	}
+	// Luck mustn't decide which future looks better.
+	srv.sim.SetCrashes(0)
+	other.SetCrashes(0)
 	stats := srv.sim.Stats()
 	srv.other, srv.change = other, change{kind, value, srv.sim.Frame().Step, stats.Trips, stats.Waited}
 	return nil
+}
+
+// oneFuture ends a comparison.
+func (srv *Server) oneFuture() {
+	srv.other = nil
+	srv.sim.SetCrashes(srv.crashes)
 }
 
 // setLights hands the lights to the timer (0) or to the trained network (1).
@@ -260,14 +278,25 @@ func (srv *Server) handle(c *client, raw []byte) {
 			log.Printf("ignored: %v", err)
 			return
 		}
-		srv.other = nil
+		srv.oneFuture()
 	case "keep": // go on with one future: 0 as it was, 1 changed
 		if cmd.Value == 1 && srv.other != nil {
 			srv.sim = srv.other
 		}
-		srv.other = nil
+		srv.oneFuture()
+	case "crashes":
+		srv.crashes = max(0, min(cmd.Value, mostCrashes))
+		srv.oneFuture()
+	case "crash":
+		if !srv.sim.Crash(cmd.Value) {
+			c.push(jsonMessage("notice", "Not here: a car can only crash while it drives along a street, away from the junctions."))
+			return
+		}
+		if srv.other != nil {
+			srv.other.Crash(cmd.Value) // if it is still on the road there
+		}
 	case "close", "reopen":
-		srv.other = nil
+		srv.oneFuture()
 		var err error
 		if cmd.Type == "close" {
 			err = srv.sim.ScheduleClosure(cmd.Value, cmd.Whole, clampSeconds(cmd.After), clampSeconds(cmd.Lasting))
@@ -288,13 +317,13 @@ func (srv *Server) handle(c *client, raw []byte) {
 			s.SetPaused(cmd.Value != 0)
 		}
 	case "navigation":
-		srv.other = nil
+		srv.oneFuture()
 		srv.sim.SetNavigation(cmd.Value)
 	case "cars":
-		srv.other = nil
+		srv.oneFuture()
 		srv.sim.Restart(cmd.Value)
 	case "restart":
-		srv.other = nil
+		srv.oneFuture()
 		srv.sim.Restart(srv.sim.CarCount())
 	default:
 		log.Printf("ignored unknown command %q", cmd.Type)

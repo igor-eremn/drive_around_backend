@@ -26,8 +26,14 @@ func follow(c *car, wanted, gap, aheadSpeed, stand float64) float64 {
 }
 
 func (s *Sim) acceleration(c *car) float64 {
+	if c.crashed {
+		return -hardest
+	}
 	lane := &s.city.Lanes[c.lane]
 	wanted := lane.Speed * c.pace
+	if c.siren {
+		wanted *= sirenPace
+	}
 	left := lane.Path.Len() - c.s
 
 	// Slow down in time for a turn or a slower street.
@@ -63,6 +69,8 @@ func (s *Sim) acceleration(c *car) float64 {
 			if gap > 0.4 && c.v < 0.8 && c.side > 2 {
 				acc = max(acc, 0.4) // roll the last metre
 			}
+		} else if gap, ok := s.toWreck(c); ok {
+			acc = min(acc, follow(c, wanted, max(gap, 0.1), 0, 1))
 		} else if c.connector == none {
 			acc = min(acc, follow(c, wanted, left-stopLine, 0, 0.6))
 		}
@@ -149,6 +157,10 @@ func (s *Sim) claimJunction(c *car) {
 	if lane.Link < 0 {
 		return
 	}
+	if c.crashed {
+		c.holds(ReasonCrash, nil)
+		return
+	}
 	left := lane.Path.Len() - c.s
 
 	if c.connector != none {
@@ -158,6 +170,10 @@ func (s *Sim) claimJunction(c *car) {
 			s.release(c, c.connector)
 			c.connector = none
 		}
+		return
+	}
+	if _, helping := s.toWreck(c); helping {
+		c.holds(ReasonCrash, nil)
 		return
 	}
 	if _, parking := s.toSpot(c); parking || left > stopping(c.v, comfortable)+c.v*0.8+6 {
@@ -380,7 +396,7 @@ func (s *Sim) roomBeyond(c *car, connector int) bool {
 func (s *Sim) considerLaneChange(c *car) {
 	c.merging = none
 	lane := &s.city.Lanes[c.lane]
-	if lane.Link < 0 || c.connector != none || c.side > 0.1 || c.side < -0.1 {
+	if lane.Link < 0 || c.connector != none || c.crashed || c.side > 0.1 || c.side < -0.1 {
 		return
 	}
 	link := &s.city.Links[lane.Link]
@@ -390,6 +406,12 @@ func (s *Sim) considerLaneChange(c *car) {
 	left := lane.Path.Len() - c.s
 
 	need := s.lanesToMove(c, link, lane.Index)
+	if s.wreckAhead(c, c.lane) {
+		need = 1 // around it, on whichever side there is a free lane
+		if lane.Index+1 >= len(link.Lanes) || s.wreckAhead(c, link.Lanes[lane.Index+1]) {
+			need = -1
+		}
+	}
 	if need == 0 {
 		if c.laneCooldown > 0 || left < 70 || c.v < 1.5 {
 			return
@@ -414,6 +436,9 @@ func (s *Sim) considerLaneChange(c *car) {
 	step := 1
 	if need < 0 {
 		step = -1
+	}
+	if to := lane.Index + step; to < 0 || to >= len(link.Lanes) || s.wreckAhead(c, link.Lanes[to]) {
+		return // wait until past the crash
 	}
 	if left < 220 {
 		c.signalling = int8(step)

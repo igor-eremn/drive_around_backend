@@ -57,6 +57,13 @@ func (s *Sim) stepSignals() {
 			if !deciding || !over(minGreen) {
 				continue
 			}
+			if wants := s.sirenPhase(node); wants != none {
+				if wants != sig.phase {
+					sig.last = s.explain(node)
+					sig.light, sig.since = Yellow, 0
+				}
+				continue
+			}
 			if (over(maxGreen) && s.someoneWaits(node, 1-sig.phase)) || s.control.wantsSwitch(s, node) {
 				sig.last = s.explain(node)
 				sig.light, sig.since = Yellow, 0

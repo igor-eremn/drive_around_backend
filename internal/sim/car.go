@@ -25,6 +25,8 @@ const (
 	Taxi
 	Motorbike
 	Bus
+	Ambulance
+	Police
 )
 
 // The client draws these in the same order, with the same lengths.
@@ -39,6 +41,9 @@ var kinds = []kindSpec{
 	Taxi:      {length: 4.5, accel: 2.4, pace: 1.04, share: 7, dwell: 4, spread: 6},
 	Motorbike: {length: 2.2, accel: 3.2, pace: 1.05, share: 4, dwell: 8, spread: 25},
 	Bus:       {length: city.BusLength, accel: 1.2, pace: 0.85, share: 2, dwell: 8, spread: 6},
+	// Always driving about, a few in every thousand. See kindFor.
+	Ambulance: {length: 5.8, accel: 2.4, pace: 1.00, dwell: 4, spread: 4},
+	Police:    {length: 4.6, accel: 2.8, pace: 1.00, dwell: 4, spread: 4},
 }
 
 type State uint8
@@ -87,6 +92,9 @@ type car struct {
 
 	why Reason // what stops it at the junction ahead, if anything
 	by  *car   // the car in its way there, if any
+
+	crashed bool
+	siren   bool // on its way to a crash, or there
 }
 
 const none = -1

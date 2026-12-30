@@ -12,6 +12,7 @@ const (
 	ReasonFull     Reason = "full"     // no room on the street ahead
 	ReasonLane     Reason = "lane"     // needs a gap in another lane
 	ReasonParking  Reason = "parking"  // pulling into a parking spot or stop
+	ReasonCrash    Reason = "crash"    // it crashed, or helps at a crash
 	ReasonLoop     Reason = "loop"     // cars waiting for each other in a circle
 	ReasonMoving   Reason = "moving"   // nothing any more: the queue is clearing
 )

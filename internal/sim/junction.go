@@ -13,6 +13,7 @@ type Why string
 
 const (
 	WhyNew     Why = "new"     // a green lasts at least minGreen
+	WhySiren   Why = "siren"   // an ambulance or police car is coming
 	WhyLimit   Why = "limit"   // after maxGreen, someone who waits gets a turn
 	WhyClock   Why = "clock"   // the timer
 	WhyNear    Why = "near"    // only one street has cars near
@@ -35,6 +36,8 @@ func (s *Sim) explain(node int) Decision {
 	switch {
 	case sig.since < minGreen-Step/2:
 		return Decision{Why: WhyNew}
+	case s.sirenPhase(node) != none:
+		return Decision{Switch: s.sirenPhase(node) != sig.phase, Why: WhySiren}
 	case sig.since > maxGreen-Step/2 && s.someoneWaits(node, 1-sig.phase):
 		return Decision{Switch: true, Why: WhyLimit}
 	}

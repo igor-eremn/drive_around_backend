@@ -18,7 +18,8 @@ func (s *Sim) Clone() *Sim {
 		signals: slices.Clone(s.signals), taken: slices.Clone(s.taken),
 		parking: s.parking, lines: s.lines,
 		freeSeconds: slices.Clone(s.freeSeconds), liveSeconds: slices.Clone(s.liveSeconds), stood: slices.Clone(s.stood),
-		closed: slices.Clone(s.closed), closures: slices.Clone(s.closures), navigation: s.navigation,
+		closed: slices.Clone(s.closed), closures: slices.Clone(s.closures),
+		crashRate: s.crashRate, wrecks: slices.Clone(s.wrecks), chance: s.chance, navigation: s.navigation,
 		seed: s.seed, control: s.control, tally: s.tally,
 		paused: s.paused, steps: s.steps, trips: s.trips, waits: slices.Clone(s.waits),
 	}

@@ -89,9 +89,15 @@ func TestFutures(t *testing.T) {
 	if srv.other == nil || srv.change.Kind != "close" {
 		t.Fatal("closing a street didn't split the future")
 	}
+	if srv.sim.Crashes() != 0 || srv.other.Crashes() != 0 {
+		t.Fatal("random crashes would decide the comparison")
+	}
 	do(`{"type":"keep","value":0}`)
 	if srv.other != nil || srv.sim.Navigation() != sim.DefaultNavigation {
 		t.Fatal("couldn't go back to one future")
+	}
+	if srv.sim.Crashes() != defaultCrashes {
+		t.Fatal("no crashes after the comparison")
 	}
 }
 
