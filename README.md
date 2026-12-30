@@ -24,14 +24,16 @@ Add `-tune` to compare settings on the training seeds instead.
 
 ## Learning traffic lights
 
-> **Status, 30 December 2026: in the final test it waits less than both opponents, from 300 to
-> 2,000 cars.** In the app: the *Smart lights* button. Videos: [the first run](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4),
+> **Status, 30 December 2026: in the fourth final test it waits less than both opponents, from 300 to
+> 2,000 cars.** In the app: the *Smart lights* button, and *Compare*. Videos: [the first run](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4),
 > [what went wrong with longer runs](https://github.com/igor-eremn/drive_around/blob/main/docs/training-progress.mp4), [the road sensor test](https://github.com/igor-eremn/drive_around/blob/main/docs/road-sensors.mp4).
 > There is a [three-minute video](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.mp4)
 > about this section, made just before the network was built.
 
 **The problem.** With 2,000 cars, about half of the drivers are standing still. A timer gives both streets
 the same green, even when one is empty and the other has a long queue.
+
+![A junction with waiting cars, the 25 numbers the light sees, the network, and the cheaper of two choices](https://raw.githubusercontent.com/igor-eremn/drive_around/new-look/docs/images/drawing-light.svg)
 
 **The idea.** Once a second, every traffic light answers one question: *keep this green, or switch?* A small
 neural network learns to answer it from experience. Nobody writes the rule by hand.
@@ -143,13 +145,14 @@ Average wait per trip, on 10 random seeds that are never used for training:
 
 | Cars | Tuned timer | Max-pressure | Learned |
 |---|---|---|---|
-| 300 | 38 s | **14 s** | **14 s** |
-| 1,000 | 117 s | 92 s | **75 s** |
-| 1,500 | 175 s | 144 s | **127 s** |
-| 2,000 | 227 s | 191 s | **176 s** |
+| 300 | 38 s | 15 s | **14 s** |
+| 1,000 | 122 s | 95 s | **80 s** |
+| 1,500 | 183 s | 145 s | **134 s** |
+| 2,000 | 234 s | 193 s | **182 s** |
 
-It beats the timer everywhere, and max-pressure everywhere but in light traffic, where they tie. With 2,000 cars
-the worst wait is slightly higher than with the timer, 1,133 s against 1,122.
+It beats the timer everywhere, and max-pressure clearly from 1,000 cars on. With 2,000 cars
+the worst wait is slightly higher than with the timer, 1,236 s against 1,183. Telling each light what its neighbours are about to send
+was tried in six trainings and did not help.
 The [full plan](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.md) has the training
 setup, the checks and the limits.
 
@@ -157,13 +160,26 @@ setup, the checks and the limits.
 
 Each package only uses the ones above it.
 
+```mermaid
+flowchart LR
+  geom --> city --> route --> sim
+  learn --> sim --> server
+```
+
+One simulation step, ten times per simulated second:
+
+```mermaid
+flowchart LR
+  A["Lights<br/>keep or switch"] --> B["Crashes<br/>send help"] --> C["Lanes<br/>change, let others in"] --> D["Junctions<br/>claim a way across"] --> E["Speed<br/>of every car"] --> F["Move<br/>everyone at once"]
+```
+
 | Package | Job |
 |---|---|
 | `internal/geom` | Points, headings, and paths sampled by distance |
 | `internal/city` | Builds the static world: roads, lanes, junctions, parking, bus stops, buildings |
 | `internal/route` | A\* over the road network |
 | `internal/learn` | The neural network and its learning step. Knows nothing about traffic |
-| `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `signal.go` holds the light controllers, `learned.go` connects them to the network, `junction.go` explains what a light decides, `measure.go` sums up a run, `closure.go` closes and reopens streets, `future.go` copies the city |
+| `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `signal.go` holds the light controllers, `learned.go` connects them to the network, `junction.go` explains what a light decides, `measure.go` sums up a run, `closure.go` closes and reopens streets, `crash.go` causes crashes and sends help, `future.go` copies the city |
 | `internal/server` | Clock, message encoding, WebSocket |
 
 To change the city, edit the tables at the top of [internal/city/plan.go](internal/city/plan.go):
@@ -178,7 +194,7 @@ go vet ./... && go test ./...
 They check that every lane leads somewhere and every street can be reached, that A\* finds the
 fastest route, that no two cars overlap or cross paths in a junction during 20 simulated minutes,
 that every kind of vehicle finishes trips, that a copied city goes on
-identically, that scheduled closures empty the street, keep it empty and never cut the city apart, that jams lead to a real cause, that no light controller can break the safety rules, that
+identically, that scheduled closures empty the street, keep it empty and never cut the city apart, that jams lead to a real cause, that hardly any driver circles around a block, that help reaches crashes, that no light controller can break the safety rules, that
 stopped cars never block a junction, that nobody waits forever for a gap, that sidewalks stay clear, that malformed network input is rejected, and that
 the learning step is right: it matches a numerical check of every weight, and solves a small made-up problem
 with a known answer.
