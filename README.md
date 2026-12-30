@@ -24,9 +24,8 @@ Add `-tune` to compare settings on the training seeds instead.
 
 ## Learning traffic lights
 
-> **Status, 29 December 2026: on training traffic it waits less than both opponents, from 300 to
-> 2,000 cars.** The final
-> test on unseen traffic is still to come, and the app doesn't use the network yet. Videos: [the first run](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4),
+> **Status, 29 December 2026: in the final test it waits less than both opponents, from 300 to
+> 2,000 cars.** The app doesn't use the network yet. Videos: [the first run](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4),
 > [what went wrong with longer runs](https://github.com/igor-eremn/drive_around/blob/main/docs/training-progress.mp4), [the road sensor test](https://github.com/igor-eremn/drive_around/blob/main/docs/road-sensors.mp4).
 > There is a [three-minute video](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.mp4)
 > about this section, made just before the network was built.
@@ -123,7 +122,7 @@ You start training by hand, with the laptop plugged in. The server never trains.
 
 ```bash
 go run ./cmd/train                      # saves the best network in lights.json
-go run ./cmd/bench -lights lights.json  # the final test, against the timer and max-pressure
+go run ./cmd/bench -lights lights.json  # compares it with the timer and max-pressure
 ```
 
 Every round, one city on almost every processor core runs for a minute, and then the network takes 500 lessons. Every 25
@@ -136,19 +135,19 @@ the timer, as it should.
 Yellow, the pause with all lights red, and the shortest and longest green are enforced by the simulation, for
 every controller. A badly trained network makes traffic slow, but never unsafe.
 
-### 7. How we will know that it works
+### 7. Does it work?
 
 Average wait per trip, on 10 random seeds that are never used for training:
 
 | Cars | Tuned timer | Max-pressure | Learned |
 |---|---|---|---|
-| 300 | ? | ? | ? |
-| 1,000 | 117 s | 90 s | ? |
-| 1,500 | 174 s | 146 s | ? |
-| 2,000 | 228 s | 192 s | ? |
+| 300 | 38 s | 14 s | **13 s** |
+| 1,000 | 117 s | 90 s | **76 s** |
+| 1,500 | 174 s | 146 s | **131 s** |
+| 2,000 | 228 s | 192 s | **188 s** |
 
-It has to beat the timer. Beating max-pressure would be a strong result, and it may not happen. The
-[full plan](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.md) has the training
+It beats both on the average. With 2,000 cars the worst wait is slightly higher than with the timer, 1,148 s against 1,127.
+The [full plan](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.md) has the training
 setup, the checks and the limits.
 
 ## Packages
