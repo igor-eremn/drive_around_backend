@@ -19,19 +19,31 @@ func (l Learned) wantsSwitch(s *Sim, node int) bool {
 	return cheaper(l.Net.Costs(&seen)) == switchGreen
 }
 
+const soon = 10.0 // seconds; a light needs 4.5 to change, and drivers brake early
+
 // obvious is sure when only one street has cars near: that street gets green.
-// Networks alone sometimes switched away from it, which cost the most on quiet
-// streets.
+// If nobody is near, the street where a car arrives soon gets it, so the car
+// needn't brake.
 func (s *Sim) obvious(node int) (change, sure bool) {
 	now := s.signals[node].phase
-	here, there := s.anyoneNear(node, now), s.anyoneNear(node, 1-now)
+	near := func(_ *car, left float64) bool { return left <= pressureReach }
+	here, there := s.anyone(node, now, near), s.anyone(node, 1-now, near)
+	if !here && !there {
+		arriving := func(c *car, left float64) bool { return left < soon*max(1, c.v) }
+		here, there = s.anyone(node, now, arriving), s.anyone(node, 1-now, arriving)
+	}
 	return there, here != there
 }
 
-func (s *Sim) anyoneNear(node, phase int) bool {
+// anyone looks for a car that will cross the junction and fits. left is how
+// far it still has to go.
+func (s *Sim) anyone(node, phase int, fits func(c *car, left float64) bool) bool {
 	found := false
 	s.approaches(node, phase, func(lane int) {
-		s.nearJunction(lane, func(c *car) { found = found || s.nextConnector(c) != none })
+		length := s.city.Lanes[lane].Path.Len()
+		for _, c := range s.onLane[lane] {
+			found = found || (fits(c, length-c.s) && s.nextConnector(c) != none)
+		}
 	})
 	return found
 }

@@ -122,27 +122,46 @@ func TestSlowingDownCosts(t *testing.T) {
 }
 
 // When only one street has cars near, it gets green whatever the network says.
+// If none is near, cars that arrive soon count instead.
 func TestObviousChoicesIgnoreTheNetwork(t *testing.T) {
 	t.Parallel()
 	s := New(city.Build(), 300, 5)
-	run(s, 5)
+	run(s, 4)
 	always := &learn.Network{}
 	always[learn.Size-1] = -1 // switching always looks cheaper
 	never := &learn.Network{} // a tie keeps the green
-	kept, switched := 0, 0
-	for node := range s.signals {
+	kept, switched, early := 0, 0, 0
+	for node := range 10 * len(s.signals) { // ten moments, a minute apart
+		if node%len(s.signals) == 0 {
+			run(s, 1)
+		}
+		node %= len(s.signals)
 		if !s.city.Nodes[node].Signal {
 			continue
 		}
-		var cars [phases]int
+		var near, soonThere [phases]int
 		for phase := range phases {
 			s.approaches(node, phase, func(lane int) {
-				s.nearJunction(lane, func(c *car) {
-					if len(c.route) > 1 {
-						cars[phase]++
+				for _, c := range s.onLane[lane] {
+					if s.nextConnector(c) == none {
+						continue // parks here, or must change lanes first
 					}
-				})
+					left := s.city.Lanes[lane].Path.Len() - c.s
+					if left <= pressureReach {
+						near[phase]++
+					}
+					if left/max(1, c.v) < soon {
+						soonThere[phase]++
+					}
+				}
 			})
+		}
+		cars := near
+		if near == [phases]int{} {
+			cars = soonThere
+			if (cars[0] > 0) != (cars[1] > 0) {
+				early++
+			}
 		}
 		green, red := cars[s.signals[node].phase], cars[1-s.signals[node].phase]
 		switch {
@@ -160,7 +179,8 @@ func TestObviousChoicesIgnoreTheNetwork(t *testing.T) {
 			t.Errorf("junction %d: the network doesn't decide", node)
 		}
 	}
-	if kept == 0 || switched == 0 {
-		t.Errorf("nothing tested: %d kept, %d switched", kept, switched)
+	t.Logf("%d kept, %d switched, %d for a car further away", kept, switched, early)
+	if kept == 0 || switched == 0 || early == 0 {
+		t.Errorf("not tested: %d kept, %d switched, %d for a car further away", kept, switched, early)
 	}
 }
