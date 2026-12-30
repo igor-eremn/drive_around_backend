@@ -93,11 +93,6 @@ func TestFutures(t *testing.T) {
 	if srv.other != nil || srv.sim.Navigation() != sim.DefaultNavigation {
 		t.Fatal("couldn't go back to one future")
 	}
-	do(`{"type":"splitNavigation","value":250}`)
-	do(`{"type":"keep","value":1}`)
-	if srv.other != nil || srv.sim.Navigation() != 100 {
-		t.Fatal("didn't keep the changed future")
-	}
 }
 
 func TestLearnedLights(t *testing.T) {
@@ -128,6 +123,19 @@ func TestLearnedLights(t *testing.T) {
 	do(`{"type":"splitLights","value":0}`)
 	if srv.other == nil || srv.other.LearnedLights() {
 		t.Fatal("couldn't compare with the timer again")
+	}
+
+	do(`{"type":"lights","value":7}`)
+	if srv.other == nil || !srv.sim.LearnedLights() {
+		t.Fatal("lights that don't exist changed something")
+	}
+	do(`{"type":"lights","value":0}`)
+	if srv.other != nil || srv.sim.LearnedLights() {
+		t.Fatal("couldn't switch to the timer")
+	}
+	do(`{"type":"lights","value":1}`)
+	if srv.other != nil || !srv.sim.LearnedLights() {
+		t.Fatal("couldn't switch the learned lights on")
 	}
 }
 

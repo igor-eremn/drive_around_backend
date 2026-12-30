@@ -4,6 +4,7 @@ package server
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -34,8 +35,8 @@ type Server struct {
 
 // change is what sets the other future apart.
 type change struct {
-	Kind  string `json:"kind"`  // "close", "navigation" or "lights"
-	Value int    `json:"value"` // a link of the closed street, a percentage, or 1 for learned lights and 0 for the timer
+	Kind  string `json:"kind"`  // "close" or "lights"
+	Value int    `json:"value"` // a link of the closed street, or 1 for learned lights and 0 for the timer
 	Step  int    `json:"step"`  // when the futures split
 	Trips int    `json:"trips"` // finished until then
 
@@ -138,18 +139,26 @@ func (srv *Server) split(kind string, value int) error {
 		if err := other.ScheduleClosure(value, false, 0, 0); err != nil {
 			return err
 		}
-	case "navigation":
-		other.SetNavigation(value)
-		value = other.Navigation()
 	case "lights":
-		if value == 1 {
-			other.SetController(sim.Learned{Net: learn.Trained()})
-		} else {
-			other.SetController(sim.DefaultTimer)
+		if err := setLights(other, value); err != nil {
+			return err
 		}
 	}
 	stats := srv.sim.Stats()
 	srv.other, srv.change = other, change{kind, value, srv.sim.Frame().Step, stats.Trips, stats.Waited}
+	return nil
+}
+
+// setLights hands the lights to the timer (0) or to the trained network (1).
+func setLights(s *sim.Sim, value int) error {
+	switch value {
+	case 0:
+		s.SetController(sim.DefaultTimer)
+	case 1:
+		s.SetController(sim.Learned{Net: learn.Trained()})
+	default:
+		return fmt.Errorf("no lights number %d", value)
+	}
 	return nil
 }
 
@@ -241,14 +250,17 @@ func (srv *Server) handle(c *client, raw []byte) {
 			c.push(jsonMessage("notice", err.Error()))
 			return
 		}
-	case "splitNavigation":
-		_ = srv.split("navigation", cmd.Value) // always possible
 	case "splitLights":
-		if cmd.Value != 0 && cmd.Value != 1 {
-			log.Printf("ignored unknown lights %d", cmd.Value)
+		if err := srv.split("lights", cmd.Value); err != nil {
+			log.Printf("ignored: %v", err)
 			return
 		}
-		_ = srv.split("lights", cmd.Value) // always possible
+	case "lights":
+		if err := setLights(srv.sim, cmd.Value); err != nil {
+			log.Printf("ignored: %v", err)
+			return
+		}
+		srv.other = nil
 	case "keep": // go on with one future: 0 as it was, 1 changed
 		if cmd.Value == 1 && srv.other != nil {
 			srv.sim = srv.other
