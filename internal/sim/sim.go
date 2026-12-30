@@ -102,7 +102,7 @@ func (s *Sim) reset(carCount int) {
 	order := rand.New(&source{s.seed}).Perm(len(s.parking))
 	buses := 0
 	for i := range s.cars {
-		c := &car{id: i, kind: kindFor(i), connector: none, leaving: none, line: none, random: tripSource(s.seed, i, 0)}
+		c := &car{id: i, kind: kindFor(i), connector: none, leaving: none, line: none, merging: none, random: tripSource(s.seed, i, 0)}
 		if c.kind == Bus {
 			c.line = buses % len(s.lines)
 			c.stop = buses / len(s.lines) * 3 // spread buses out along their line
@@ -178,6 +178,7 @@ func (s *Sim) step() {
 		s.considerLaneChange(c)
 		s.claimJunction(c)
 	}
+	s.askForGaps()
 	// Decide every speed from the same moment, then move everyone.
 	for _, c := range s.cars {
 		if c.state == Driving {
@@ -221,7 +222,7 @@ func (s *Sim) waitAtSpot(c *car) {
 	}
 	s.taken[old] = false
 	c.state, c.v, c.waited, c.held = Driving, 0, 0, 0
-	c.laneCooldown = 4
+	c.laneCooldown, c.merging = 4, none
 	s.onLane[c.lane] = slices.Insert(s.onLane[c.lane], at, c)
 }
 

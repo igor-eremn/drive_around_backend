@@ -68,6 +68,8 @@ type car struct {
 	// fast it is changing.
 	side, sideSpeed float64
 	laneCooldown    float64
+	merging         int  // the lane its route needs, or none
+	lets            *car // the merging car it leaves a gap for in this step
 
 	route     []int // links still to drive, starting with the current one
 	connector int   // junction path this car may enter, or none

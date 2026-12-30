@@ -47,6 +47,12 @@ func (s *Sim) acceleration(c *car) float64 {
 	if gap, speed, _ := s.ahead(c); gap < noLimit {
 		acc = min(acc, follow(c, wanted, gap, speed, standGap))
 	}
+	if c.lets != nil {
+		// Never brake hard for it: it isn't in this lane yet.
+		if gap := c.lets.tail() - c.s; gap > 0 {
+			acc = min(acc, max(-comfortable, follow(c, wanted, gap, c.lets.v, standGap)))
+		}
+	}
 	if lane.Link >= 0 {
 		if gap, ok := s.toSpot(c); ok {
 			limit := math.Sqrt(2 * 1.3 * max(gap, 0.05))
@@ -171,17 +177,16 @@ func (s *Sim) claimJunction(c *car) {
 	switch {
 	case len(c.route) == 1:
 		// Couldn't reach the curb in time: go around and try again.
-		next = s.leaveBy(c, lane, 0)
+		next = s.leaveBy(c, lane)
+	case next == none && c.held < politeWait:
+		// In the wrong lane for the turn: stop and wait to be let in.
 	case next == none:
 		// In the wrong lane for the turn: go where this lane leads instead.
-		next = s.leaveBy(c, lane, c.id)
+		next = s.leaveBy(c, lane)
 	case c.held > 45 && !s.roomBeyond(c, next):
-		// The street ahead is full. Take any other way that is moving.
-		for _, id := range lane.Connectors {
-			if s.roomBeyond(c, id) && !s.closed[s.city.Lanes[s.city.Lanes[id].To].Link] {
-				next = s.detour(c, id)
-				break
-			}
+		// The street ahead is full. Take the best other way that is moving.
+		if exit := s.bestExit(c, lane, func(id int) bool { return s.roomBeyond(c, id) }); exit != none {
+			next = s.detour(c, exit)
 		}
 	}
 	if next == none {
@@ -223,13 +228,14 @@ func (s *Sim) claimJunction(c *car) {
 
 // leaveBy sends a car out through its lane, or returns none if every way out of
 // the lane is closed. Then the car has to change lanes first.
-func (s *Sim) leaveBy(c *car, lane *city.Lane, pick int) int {
-	if exit := s.openExit(lane, pick); exit != none {
+func (s *Sim) leaveBy(c *car, lane *city.Lane) int {
+	anyRoad := func(int) bool { return true }
+	if exit := s.bestExit(c, lane, anyRoad); exit != none {
 		return s.detour(c, exit)
 	}
 	if len(c.route) == 1 {
 		for _, beside := range s.city.Links[lane.Link].Lanes {
-			if exit := s.openExit(&s.city.Lanes[beside], pick); exit != none {
+			if exit := s.bestExit(c, &s.city.Lanes[beside], anyRoad); exit != none {
 				s.detour(c, exit)
 				break
 			}
@@ -238,22 +244,58 @@ func (s *Sim) leaveBy(c *car, lane *city.Lane, pick int) int {
 	return none
 }
 
-// openExit picks a way out of a lane that isn't closed, or returns none.
-func (s *Sim) openExit(lane *city.Lane, pick int) int {
-	n := len(lane.Connectors)
-	for i := range n {
-		id := lane.Connectors[(pick+i)%n]
-		if !s.closed[s.city.Lanes[s.city.Lanes[id].To].Link] {
-			return id
+const politeWait = 5.0 // seconds a car in the wrong lane waits to be let in
+
+const givenUp = 300.0 // seconds a detour avoids by not coming back
+
+// giveUp makes this street and the one the car can't enter look slow, so that a
+// detour doesn't lead around the block and back. Undo it with forget.
+func (s *Sim) giveUp(c *car) (old [2]float64) {
+	seconds := s.seconds(c)
+	for i := range min(2, len(c.route)-1) {
+		old[i] = seconds[c.route[i]]
+		seconds[c.route[i]] += givenUp
+	}
+	return old
+}
+
+func (s *Sim) forget(c *car, old [2]float64) {
+	for i := range min(2, len(c.route)-1) {
+		s.seconds(c)[c.route[i]] = old[i]
+	}
+}
+
+// bestExit is the way out of a lane from which the car reaches its goal soonest,
+// among those that are open and fit, or none.
+func (s *Sim) bestExit(c *car, lane *city.Lane, fits func(connector int) bool) int {
+	defer s.forget(c, s.giveUp(c))
+	best, least := none, math.Inf(1)
+	for _, id := range lane.Connectors {
+		link := s.city.Lanes[s.city.Lanes[id].To].Link
+		if s.closed[link] || !fits(id) {
+			continue
+		}
+		path, ok := s.planner.Find(link, c.route[len(c.route)-1], s.seconds(c))
+		if !ok {
+			continue
+		}
+		total := 0.0
+		for _, l := range path {
+			total += s.seconds(c)[l]
+		}
+		if total < least {
+			best, least = id, total
 		}
 	}
-	return none
+	return best
 }
 
 // detour re-plans the trip through a different exit.
 func (s *Sim) detour(c *car, connector int) int {
 	link := s.city.Lanes[s.city.Lanes[connector].To].Link
+	old := s.giveUp(c)
 	path, ok := s.planner.Find(link, c.route[len(c.route)-1], s.seconds(c))
+	s.forget(c, old)
 	if !ok {
 		return none
 	}
@@ -336,6 +378,7 @@ func (s *Sim) roomBeyond(c *car, connector int) bool {
 // considerLaneChange moves a car over when its route needs another lane, or
 // when the lane beside it is clearly faster.
 func (s *Sim) considerLaneChange(c *car) {
+	c.merging = none
 	lane := &s.city.Lanes[c.lane]
 	if lane.Link < 0 || c.connector != none || c.side > 0.1 || c.side < -0.1 {
 		return
@@ -374,11 +417,34 @@ func (s *Sim) considerLaneChange(c *car) {
 	}
 	if left < 220 {
 		c.signalling = int8(step)
+		c.merging = link.Lanes[lane.Index+step]
 	}
 	// The closer the turn, the smaller the gap a driver accepts.
 	urgency := max(0.35, min(1, left/150))
 	if _, ok := s.gapIn(c, link.Lanes[lane.Index+step], urgency); ok {
 		s.changeLane(c, link.Lanes[lane.Index+step], step)
+	}
+}
+
+// askForGaps finds, for every car that must change lanes, the driver behind the
+// place it needs. That driver holds back, but only while rolling: a standing
+// one could hold up its whole lane for a car that can't move either.
+func (s *Sim) askForGaps() {
+	for _, c := range s.cars {
+		c.lets = nil
+	}
+	for _, c := range s.cars {
+		if c.state != Driving || c.merging == none {
+			continue
+		}
+		for _, other := range s.onLane[c.merging] {
+			if other.s < c.tail() {
+				if other.v > 1 && other.connector == none && other.lets == nil {
+					other.lets = c
+				}
+				break
+			}
+		}
 	}
 }
 
