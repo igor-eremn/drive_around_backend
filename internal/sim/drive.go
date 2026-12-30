@@ -22,8 +22,11 @@ func follow(c *car, wanted, gap, aheadSpeed, stand float64) float64 {
 	a := kinds[c.kind].accel
 	keep := stand + max(0, c.v*headway+c.v*(c.v-aheadSpeed)/(2*math.Sqrt(a*comfortable)))
 	pull := keep / max(gap, 0.1)
-	return a * (1 - math.Pow(c.v/wanted, 4) - pull*pull)
+	return a * (1 - fourth(c.v/wanted) - pull*pull)
 }
+
+// fourth is x to the power of 4. math.Pow took a quarter of the simulation time.
+func fourth(x float64) float64 { return x * x * x * x }
 
 func (s *Sim) acceleration(c *car) float64 {
 	if c.crashed {
@@ -49,7 +52,7 @@ func (s *Sim) acceleration(c *car) float64 {
 	}
 	wanted = max(wanted, 1)
 
-	acc := kinds[c.kind].accel * (1 - math.Pow(c.v/wanted, 4))
+	acc := kinds[c.kind].accel * (1 - fourth(c.v/wanted))
 	if gap, speed, _ := s.ahead(c); gap < noLimit {
 		acc = min(acc, follow(c, wanted, gap, speed, standGap))
 	}
