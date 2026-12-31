@@ -61,6 +61,7 @@ type Sim struct {
 	control Controller
 	tally   tally
 
+	parted bool // cars may still be aside for a siren
 	paused bool
 	steps  int
 	trips  int
@@ -174,6 +175,7 @@ func (s *Sim) step() {
 		s.tendClosures()
 		s.tendCrashes()
 	}
+	s.clearTheWay()
 
 	for _, c := range s.cars {
 		if c.state == Parked {
@@ -378,6 +380,9 @@ func (s *Sim) move(c *car) {
 	}
 
 	s.drift(c)
+	if s.parted {
+		s.overtake(c)
+	}
 
 	lane := &s.city.Lanes[c.lane]
 	if lane.Link >= 0 {
@@ -406,6 +411,9 @@ func (s *Sim) enter(c *car, lane int, at float64) {
 	s.leaveLane(c)
 	c.lane, c.s = lane, at
 	s.onLane[lane] = append(s.onLane[lane], c)
+	if s.parted {
+		s.overtake(c)
+	}
 }
 
 // release gives up the car's claim on a junction path.
@@ -420,15 +428,24 @@ func (s *Sim) drift(c *car) {
 	if left, ok := s.toSpot(c); ok && left < 11 {
 		target = parkSide * min(1, (11-left)/9)
 	}
+	slowest := 0.05 // m/s
+	switch {
+	case c.siren && c.gap == 0 && c.v < 0.3:
+		target = c.side // it stands at the crash
+	case c.siren && c.gap != 0:
+		target, slowest = c.gap, 0.6
+	case c.aside != 0 && target == 0:
+		target, slowest = float64(c.aside)*asideBy, 0.6
+	}
 	const sideways = 1.5 // m/s
-	limit := min(sideways, 0.35*c.v+0.05) * Step
+	limit := min(sideways, 0.35*c.v+slowest) * Step
 	before := c.side
 	c.side += max(-limit, min(limit, target-c.side))
 	c.sideSpeed = (c.side - before) / Step
 	if c.side == target && c.laneCooldown < 2 {
 		c.signalling = 0
 	}
-	if target > 0 {
+	if target > 0 && !c.siren {
 		c.signalling = 1
 	}
 }

@@ -2,6 +2,7 @@ package sim
 
 import (
 	"math"
+	"slices"
 
 	"backend/internal/city"
 )
@@ -36,6 +37,12 @@ func (s *Sim) acceleration(c *car) float64 {
 	wanted := lane.Speed * c.pace
 	if c.siren {
 		wanted *= sirenPace
+		if c.gap != 0 {
+			wanted = min(wanted, gapPace)
+		}
+	}
+	if c.aside != 0 && c.connector == none {
+		wanted = min(wanted, asidePace)
 	}
 	left := lane.Path.Len() - c.s
 
@@ -87,8 +94,10 @@ func (s *Sim) ahead(c *car) (float64, float64, *car) {
 	list := s.onLane[c.lane]
 	for i, other := range list {
 		if other == c {
-			if i > 0 {
-				return list[i-1].tail() - c.s, list[i-1].v, list[i-1]
+			for _, front := range slices.Backward(list[:i]) {
+				if !c.passes(front) {
+					return front.tail() - c.s, front.v, front
+				}
 			}
 			break
 		}
@@ -99,11 +108,10 @@ func (s *Sim) ahead(c *car) (float64, float64, *car) {
 	gap, speed := noLimit, 0.0
 	var next *car
 	see := func(on int, base float64) bool {
-		cars := s.onLane[on]
-		if len(cars) == 0 {
+		last := s.lastOn(c, on)
+		if last == nil {
 			return false
 		}
-		last := cars[len(cars)-1]
 		if g := base + last.tail(); g < gap {
 			gap, speed, next = g, last.v, last
 		}
@@ -126,6 +134,16 @@ func (s *Sim) ahead(c *car) (float64, float64, *car) {
 		see(path.To, left+path.Path.Len())
 	}
 	return gap, speed, next
+}
+
+// lastOn is the last car on a lane that a car would have to stop for, or nil.
+func (s *Sim) lastOn(c *car, lane int) *car {
+	for _, last := range slices.Backward(s.onLane[lane]) {
+		if !c.passes(last) {
+			return last
+		}
+	}
+	return nil
 }
 
 // ─── Junctions ───────────────────────────────────────────────────────────────
@@ -185,8 +203,14 @@ func (s *Sim) claimJunction(c *car) {
 	// Claims are granted in lane order.
 	for i, other := range s.onLane[c.lane] {
 		if other == c {
-			if i > 0 && s.onLane[c.lane][i-1].connector == none {
-				return
+			for _, front := range slices.Backward(s.onLane[c.lane][:i]) {
+				if c.siren && c.passes(front) {
+					continue
+				}
+				if front.connector == none {
+					return
+				}
+				break
 			}
 			break
 		}
@@ -234,11 +258,7 @@ func (s *Sim) claimJunction(c *car) {
 		}
 	}
 	if !s.roomBeyond(c, next) {
-		var last *car
-		if cars := s.onLane[path.To]; len(cars) > 0 {
-			last = cars[len(cars)-1]
-		}
-		c.holds(ReasonFull, last)
+		c.holds(ReasonFull, s.lastOn(c, path.To))
 		return
 	}
 	c.connector = next
@@ -374,10 +394,10 @@ func (s *Sim) arriving(connector int) bool {
 func (s *Sim) roomBeyond(c *car, connector int) bool {
 	to := s.city.Lanes[connector].To
 	room := s.city.Lanes[to].Path.Len()
-	if cars := s.onLane[to]; len(cars) > 0 {
+	if last := s.lastOn(c, to); last != nil {
 		// Even if that car is moving: it may stop, and strand this one in the
 		// junction.
-		room = cars[len(cars)-1].tail()
+		room = last.tail()
 	}
 	for _, id := range s.incoming(s.city.Lanes[connector].Node) {
 		if s.city.Lanes[id].To != to {
@@ -399,7 +419,11 @@ func (s *Sim) roomBeyond(c *car, connector int) bool {
 func (s *Sim) considerLaneChange(c *car) {
 	c.merging = none
 	lane := &s.city.Lanes[c.lane]
-	if lane.Link < 0 || c.connector != none || c.crashed || c.side > 0.1 || c.side < -0.1 {
+	if c.gap != 0 && lane.Link >= 0 && c.connector == none {
+		s.slipOver(c, &s.city.Links[lane.Link], lane.Index)
+		return
+	}
+	if lane.Link < 0 || c.connector != none || c.crashed || c.aside != 0 || c.side > 0.1 || c.side < -0.1 {
 		return
 	}
 	link := &s.city.Links[lane.Link]

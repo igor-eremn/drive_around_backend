@@ -95,6 +95,10 @@ type car struct {
 
 	crashed bool
 	siren   bool // on its way to a crash, or there
+
+	// See aside.go. Both are set anew in every step.
+	aside int8    // makes room for a siren: -1 to the left, 1 to the right
+	gap   float64 // where a siren drives between the others, sideways from its lane, or 0
 }
 
 const none = -1

@@ -13,6 +13,7 @@ const (
 	clearing  = 40.0  // seconds from the moment help arrives
 	wreckStay = 420.0 // seconds a wreck stays at most, if help can't get through
 	helpReach = 25.0  // metres from the wreck
+	helpWalks = 150.0 // metres the crew walks on a ramp, where nobody can let them pass
 	sirenSees = 160.0 // metres before a light that it starts to clear the way
 	sirenPace = 1.3   // times the driver's normal speed
 	wreckSeen = 90.0  // metres ahead that drivers change lanes for a wreck
@@ -203,7 +204,11 @@ func (s *Sim) toWreck(c *car) (float64, bool) {
 
 func (s *Sim) beside(c *car, w *crash) bool {
 	left, ok := s.toWreck(c)
-	return ok && left < helpReach && c.v < 1
+	reach := helpReach
+	if link := s.city.Lanes[c.lane].Link; link == w.link && len(s.city.Links[link].Lanes) == 1 && !s.shared(link) {
+		reach = helpWalks
+	}
+	return ok && left < reach && c.v < 1
 }
 
 // wreckAhead reports whether a crash blocks a lane a little ahead of a car.

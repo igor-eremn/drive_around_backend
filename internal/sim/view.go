@@ -185,6 +185,7 @@ type Detail struct {
 	Jam      *Jam      `json:"jam"`      // the queue it stands in, if any
 	Crashed  bool      `json:"crashed"`
 	Siren    bool      `json:"siren"`    // on its way to a crash, or there
+	Aside    bool      `json:"aside"`    // makes room for a siren
 	Finished int       `json:"finished"` // trips; the same number means the same trip in another future
 }
 
@@ -198,7 +199,7 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 	goal, goalAt := s.goal(c)
 	d := Detail{
 		ID: id, Kind: c.kind, Line: c.line + 1, Parked: c.state == Parked, Speed: math.Round(c.v * 3.6),
-		Target: s.streetName(goal), Crashed: c.crashed, Siren: c.siren, Finished: c.finished, Street: s.streetName(c.lane), Waited: math.Round(c.waited), Route: []float64{}, Flow: []int{}, Jam: s.jamOf(c),
+		Target: s.streetName(goal), Crashed: c.crashed, Siren: c.siren, Aside: c.aside != 0, Finished: c.finished, Street: s.streetName(c.lane), Waited: math.Round(c.waited), Route: []float64{}, Flow: []int{}, Jam: s.jamOf(c),
 	}
 	if d.Parked {
 		d.Seconds = math.Ceil(c.dwell)

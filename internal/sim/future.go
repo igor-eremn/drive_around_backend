@@ -21,7 +21,7 @@ func (s *Sim) Clone() *Sim {
 		closed: slices.Clone(s.closed), closures: slices.Clone(s.closures),
 		crashRate: s.crashRate, wrecks: slices.Clone(s.wrecks), chance: s.chance, navigation: s.navigation,
 		seed: s.seed, control: s.control, tally: s.tally,
-		paused: s.paused, steps: s.steps, trips: s.trips, waits: slices.Clone(s.waits),
+		parted: s.parted, paused: s.paused, steps: s.steps, trips: s.trips, waits: slices.Clone(s.waits),
 	}
 	c.cars = make([]*car, len(s.cars))
 	for i, old := range s.cars {
