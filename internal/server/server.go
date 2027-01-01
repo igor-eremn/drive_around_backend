@@ -107,6 +107,13 @@ type inFuture[T any] struct {
 	About  T   `json:"about"`
 }
 
+// search is how every method looked for the same way, for whoever asked.
+type search struct {
+	Start int          `json:"start"`
+	Goal  int          `json:"goal"`
+	Runs  []sim.Search `json:"runs"`
+}
+
 type state struct {
 	Speed      int     `json:"speed"`
 	Paused     bool    `json:"paused"`
@@ -244,6 +251,8 @@ type command struct {
 	Type  string `json:"type"`
 	Value int    `json:"value"`
 
+	Goal int `json:"goal"` // only for "search": the link to find a way to, from Value
+
 	// Only for "close".
 	Whole   bool `json:"whole"`
 	After   int  `json:"after"`   // seconds until it starts
@@ -268,6 +277,14 @@ func (srv *Server) handle(c *client, raw []byte) {
 	case "watchLight":
 		c.light.Store(int64(cmd.Value))
 		sendWatched(c, srv.futures())
+		return
+	case "search":
+		found := srv.sim.Searches(cmd.Value, cmd.Goal)
+		if found == nil {
+			c.push(jsonMessage("notice", "There is no way between these streets right now."))
+			return
+		}
+		c.push(jsonMessage("search", search{cmd.Value, cmd.Goal, found}))
 		return
 	case "splitClose":
 		if err := srv.split("close", cmd.Value); err != nil {

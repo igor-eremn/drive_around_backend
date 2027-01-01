@@ -179,7 +179,7 @@ flowchart LR
 |---|---|
 | `internal/geom` | Points, headings, and paths sampled by distance |
 | `internal/city` | Builds the static world: roads, lanes, junctions, parking, bus stops, buildings |
-| `internal/route` | A\* over the road network |
+| `internal/route` | A\* over the road network. Also Dijkstra, BFS and DFS, to compare them step by step |
 | `internal/learn` | The neural network and its learning step. Knows nothing about traffic |
 | `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `aside.go` lets drivers make room for sirens, `signal.go` holds the light controllers, `learned.go` connects them to the network, `junction.go` explains what a light decides, `measure.go` sums up a run, `closure.go` closes and reopens streets, `weather.go` makes the roads wet, `rush.go` sends everyone to work and home, `crash.go` causes crashes and sends help, `future.go` copies the city |
 | `internal/server` | Clock, message encoding, WebSocket |
@@ -194,7 +194,7 @@ go vet ./... && go test ./...
 ```
 
 They check that every lane leads somewhere and every street can be reached, that A\* finds the
-fastest route, that no two cars overlap or cross paths in a junction during 20 simulated minutes,
+fastest route, that Dijkstra agrees with it and BFS uses the fewest links, that no two cars overlap or cross paths in a junction during 20 simulated minutes,
 that every kind of vehicle finishes trips, that a copied city goes on
 identically, that scheduled closures empty the street, keep it empty and never cut the city apart, that jams lead to a real cause, that hardly any driver circles around a block, that help reaches crashes, that sirens get past others without touching them, that cars keep their distance when it suddenly rains in full traffic, that everyone gets to work and home in the rush hour, that no light controller can break the safety rules, that
 stopped cars never block a junction, that nobody waits forever for a gap, that sidewalks stay clear, that malformed network input is rejected, and that

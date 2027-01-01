@@ -175,6 +175,22 @@ func TestWatchLight(t *testing.T) {
 	}
 }
 
+func TestSearch(t *testing.T) {
+	world := city.Build()
+	srv := New(world, sim.New(world, 50, 1))
+	c := newClient(nil)
+	for raw, want := range map[string]string{
+		`{"type":"search","value":3,"goal":200}`:   `"method":"dfs"`,
+		`{"type":"search","value":3,"goal":3}`:     `"notice"`,
+		`{"type":"search","value":-1,"goal":9999}`: `"notice"`,
+	} {
+		srv.handle(c, []byte(raw))
+		if m := <-c.send; !bytes.Contains(m.payload, []byte(want)) {
+			t.Errorf("%s: got %.200s", raw, m.payload)
+		}
+	}
+}
+
 func TestCloseAndReopen(t *testing.T) {
 	world := city.Build()
 	srv := New(world, sim.New(world, 50, 1))
