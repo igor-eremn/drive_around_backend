@@ -15,7 +15,7 @@ func check(t *testing.T, s *Sim) {
 				t.Fatalf("step %d: car %d is listed on lane %d but is on %d", s.steps, c.id, lane, c.lane)
 			}
 			// A car easing into its curb spot is already beside the lane, and rescuers drive between the others.
-			if i > 0 && c.side < 2 && c.kind < Ambulance && cars[i-1].kind < Ambulance && c.s > cars[i-1].tail()+0.5 {
+			if i > 0 && c.side < 2 && cars[i-1].side < 2 && c.kind < Ambulance && cars[i-1].kind < Ambulance && c.s > cars[i-1].tail()+0.5 {
 				t.Fatalf("step %d: car %d overlaps car %d on lane %d by %.1f m",
 					s.steps, c.id, cars[i-1].id, lane, c.s-cars[i-1].tail())
 			}

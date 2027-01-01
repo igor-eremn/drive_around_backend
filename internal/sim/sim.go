@@ -44,8 +44,10 @@ type Sim struct {
 	signals []signal // by node
 	taken   []bool   // by spot
 
-	parking []int   // spots for everyone but buses
-	lines   [][]int // bus lines, as loops of stops
+	parking      []int   // spots for everyone but buses
+	garages      []bool  // by spot: a way into a garage downtown, only used in the rush hour
+	doors, homes []int   // those, and the spots outside downtown
+	lines        [][]int // bus lines, as loops of stops
 
 	freeSeconds []float64 // by link, on an empty road
 	liveSeconds []float64 // by link, in current traffic
@@ -61,13 +63,16 @@ type Sim struct {
 	control Controller
 	tally   tally
 
-	rain   bool
-	wet    float64 // 0 is a dry road, 1 a wet one
-	parted bool    // cars may still be aside for a siren
-	paused bool
-	steps  int
-	trips  int
-	waits  []float64
+	rush     rush
+	rushed   int // step at which it began
+	rushTook int // steps, the one before this
+	rain     bool
+	wet      float64 // 0 is a dry road, 1 a wet one
+	parted   bool    // cars may still be aside for a siren
+	paused   bool
+	steps    int
+	trips    int
+	waits    []float64
 }
 
 // New starts a city. The same seed always gives the same traffic.
@@ -82,12 +87,14 @@ func New(c *city.City, carCount int, seed uint64) *Sim {
 		}
 	}
 	s.lines = busLines(c, stops)
+	s.addGarages()
 	s.reset(carCount)
 	return s
 }
 
 func (s *Sim) reset(carCount int) {
 	s.steps, s.trips, s.waits, s.tally = 0, 0, nil, tally{}
+	s.rush = noRush
 	s.onLane = make([][]*car, len(s.city.Lanes))
 	s.claims = make([][]*car, len(s.city.Lanes))
 	s.taken = make([]bool, len(s.city.Spots))
@@ -177,6 +184,7 @@ func (s *Sim) step() {
 		s.measureTraffic()
 		s.tendClosures()
 		s.tendCrashes()
+		s.tendRush()
 	}
 	s.clearTheWay()
 
@@ -232,21 +240,32 @@ func (s *Sim) waitAtSpot(c *car) {
 		}
 		break
 	}
-	old := c.spot
-	if !s.planTrip(c, s.city.Lanes[c.lane].Link) {
+	if !s.replan(c, s.city.Lanes[c.lane].Link) {
 		return
 	}
-	s.taken[old] = false
 	c.state, c.v, c.waited, c.held = Driving, 0, 0, 0
 	c.laneCooldown, c.merging = 4, none
 	s.onLane[c.lane] = slices.Insert(s.onLane[c.lane], at, c)
+}
+
+// replan gives a car a new destination and frees the old one.
+func (s *Sim) replan(c *car, here int) bool {
+	old, shared := c.spot, c.garage
+	if !s.planTrip(c, here) {
+		return false
+	}
+	if !shared {
+		s.taken[old] = false
+	}
+	return true
 }
 
 // planTrip reserves a place to stop and routes to it from a link.
 func (s *Sim) planTrip(c *car, here int) bool {
 	for range 8 {
 		spot := s.destination(c, here)
-		if spot == none || s.taken[spot] {
+		garage := s.rush == toWork && c.commutes()
+		if spot == none || (!garage && s.taken[spot]) {
 			continue
 		}
 		goal := s.city.Lanes[s.city.Spots[spot].Lane].Link
@@ -257,8 +276,10 @@ func (s *Sim) planTrip(c *car, here int) bool {
 		if !ok {
 			continue
 		}
-		s.taken[spot] = true
-		c.route, c.spot = path, spot
+		if !garage {
+			s.taken[spot] = true
+		}
+		c.route, c.spot, c.garage = path, spot, garage
 		return true
 	}
 	return false
@@ -267,6 +288,17 @@ func (s *Sim) planTrip(c *car, here int) bool {
 func (s *Sim) destination(c *car, here int) int {
 	if c.kind == Bus {
 		return s.nextStop(c)
+	}
+	switch {
+	case s.rush != noRush && !c.commutes():
+		if spot := s.farther(here, c.random.pick(s.parking), c.random.pick(s.parking)); !s.garages[spot] {
+			return spot
+		}
+		return none
+	case s.rush == toWork:
+		return c.random.pick(s.doors)
+	case s.rush == goHome:
+		return c.random.pick(s.homes)
 	}
 	return s.farther(here, c.random.pick(s.parking), c.random.pick(s.parking))
 }
@@ -290,6 +322,9 @@ func (s *Sim) finishTrip(c *car) {
 	c.finished++
 	c.random = tripSource(s.seed, c.id, c.finished)
 	c.dwell = dwellTime(c)
+	if s.rush != noRush && c.commutes() && c.garage == (s.rush == toWork) {
+		c.arrived, c.dwell = true, untilNext
+	}
 	s.leaveLane(c)
 
 	s.trips++

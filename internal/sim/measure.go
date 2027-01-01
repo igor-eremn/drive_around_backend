@@ -44,3 +44,21 @@ func (s *Sim) Measure(settleMinutes, minutes int) Result {
 	r.AvgWait, r.MaxWait = all.waited/float64(max(1, all.trips)), all.worst
 	return r
 }
+
+// MeasureRush lets the traffic settle, then returns how many seconds it takes
+// until the commuters are at work, and after that until they are home.
+func (s *Sim) MeasureRush(settleMinutes int) (work, home float64) {
+	s.Advance(steps(settleMinutes * 60))
+	s.SetRush(true)
+	way := func() float64 {
+		const longest = 90 * 60 // seconds
+		now, seconds := s.Stats().Rush.To, 0
+		for seconds < longest && s.Stats().Rush.To == now {
+			s.Advance(steps(1))
+			seconds++
+		}
+		return float64(seconds)
+	}
+	work = way()
+	return work, way()
+}

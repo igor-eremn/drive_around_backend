@@ -16,7 +16,7 @@ func (s *Sim) Clone() *Sim {
 	c := &Sim{
 		city: s.city, planner: route.NewPlanner(s.city.Network),
 		signals: slices.Clone(s.signals), taken: slices.Clone(s.taken),
-		parking: s.parking, lines: s.lines,
+		parking: s.parking, lines: s.lines, garages: s.garages, doors: s.doors, homes: s.homes, rush: s.rush, rushed: s.rushed, rushTook: s.rushTook,
 		freeSeconds: slices.Clone(s.freeSeconds), liveSeconds: slices.Clone(s.liveSeconds), stood: slices.Clone(s.stood),
 		closed: slices.Clone(s.closed), closures: slices.Clone(s.closures),
 		crashRate: s.crashRate, wrecks: slices.Clone(s.wrecks), chance: s.chance, navigation: s.navigation,

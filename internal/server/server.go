@@ -113,6 +113,7 @@ type state struct {
 	Navigation int     `json:"navigation"` // percent of drivers
 	Crashes    int     `json:"crashes"`    // per hour of city time
 	Rain       bool    `json:"rain"`
+	Rush       bool    `json:"rush"`
 	Learned    bool    `json:"learned"` // a trained network runs the lights, not the timer
 	Cars       int     `json:"cars"`
 	MaxCars    int     `json:"maxCars"`
@@ -125,7 +126,7 @@ func (srv *Server) state() message {
 		split = &srv.change
 	}
 	return jsonMessage("state", state{
-		Speed: int(srv.speed.Load()), Paused: srv.sim.Paused(), Navigation: srv.sim.Navigation(), Crashes: srv.crashes, Rain: srv.sim.Rain(), Learned: srv.sim.LearnedLights(),
+		Speed: int(srv.speed.Load()), Paused: srv.sim.Paused(), Navigation: srv.sim.Navigation(), Crashes: srv.crashes, Rain: srv.sim.Rain(), Rush: srv.sim.Rush(), Learned: srv.sim.LearnedLights(),
 		Cars: srv.sim.CarCount(), MaxCars: sim.MaxCars, Split: split,
 	})
 }
@@ -329,6 +330,10 @@ func (srv *Server) handle(c *client, raw []byte) {
 	case "rain": // the same weather in both futures
 		for _, s := range srv.futures() {
 			s.SetRain(cmd.Value != 0)
+		}
+	case "rush": // as with the rain
+		for _, s := range srv.futures() {
+			s.SetRush(cmd.Value != 0)
 		}
 	case "navigation":
 		srv.oneFuture()

@@ -157,9 +157,7 @@ func (s *Sim) dismiss(c *car) {
 		c.route = append(here, path[1:]...)
 		return
 	}
-	old := c.spot
-	if s.planTrip(c, last) {
-		s.taken[old] = false
+	if s.replan(c, last) {
 		c.route = append(here, c.route[1:]...)
 	}
 }

@@ -64,6 +64,7 @@ func main() {
 	minutes := flag.Int("minutes", 20, "minutes to measure")
 	lights := flag.String("lights", "", "also test the network in this file, made by cmd/train")
 	rain := flag.Bool("rain", false, "rain the whole time")
+	rush := flag.Bool("rush", false, "measure how long the commuters need to work and home")
 	workers := flag.Int("workers", max(1, runtime.NumCPU()-2), "runs at the same time")
 	flag.Parse()
 
@@ -80,6 +81,10 @@ func main() {
 		who = func(l load) []contender { return append(others(l), contender{"Learned", sim.Learned{Net: net}}) }
 	}
 	world := city.Build()
+	if *rush {
+		benchRush(world, seeds, who, *settle, *workers, *rain)
+		return
+	}
 	results := make([][][]sim.Result, len(loads)) // by car count, contender, seed
 	limit := make(chan struct{}, *workers)
 	var wg sync.WaitGroup
@@ -119,16 +124,42 @@ func main() {
 				versus = ""
 			}
 			fmt.Printf("| %s | %s | %s | %s | %s | %s |\n", c.name,
-				spread(runs, func(r sim.Result) float64 { return r.AvgWait }), versus,
-				spread(runs, func(r sim.Result) float64 { return r.MaxWait }),
-				spread(runs, func(r sim.Result) float64 { return float64(r.Trips) }),
-				spread(runs, func(r sim.Result) float64 { return float64(r.Stuck) }))
+				spread(runs, func(r sim.Result) float64 { return r.AvgWait }, 0), versus,
+				spread(runs, func(r sim.Result) float64 { return r.MaxWait }, 0),
+				spread(runs, func(r sim.Result) float64 { return float64(r.Trips) }, 0),
+				spread(runs, func(r sim.Result) float64 { return float64(r.Stuck) }, 0))
+		}
+	}
+}
+
+// benchRush measures the rush hour instead of ordinary traffic.
+func benchRush(world *city.City, seeds []uint64, who func(load) []contender, settle, workers int, rain bool) {
+	fmt.Printf("Minutes until 95%% of the commuters have arrived, %d seeds. Mean ± standard deviation.\n\n", len(seeds))
+	fmt.Println("| Cars | Lights | To work | Home |\n|---|---|---|---|")
+	limit := make(chan struct{}, workers)
+	for _, l := range loads {
+		for _, c := range who(l) {
+			ways := make([][2]float64, len(seeds))
+			var wg sync.WaitGroup
+			for k, seed := range seeds {
+				wg.Go(func() {
+					limit <- struct{}{}
+					defer func() { <-limit }()
+					s := sim.New(world, l.cars, seed)
+					s.SetController(c.control)
+					s.SetRain(rain)
+					ways[k][0], ways[k][1] = s.MeasureRush(settle)
+				})
+			}
+			wg.Wait()
+			fmt.Printf("| %d | %s | %s | %s |\n", l.cars, c.name,
+				spread(ways, func(w [2]float64) float64 { return w[0] / 60 }, 1), spread(ways, func(w [2]float64) float64 { return w[1] / 60 }, 1))
 		}
 	}
 }
 
 // spread writes the mean and the sample standard deviation over the seeds.
-func spread(runs []sim.Result, of func(sim.Result) float64) string {
+func spread[T any](runs []T, of func(T) float64, digits int) string {
 	mean, variance := 0.0, 0.0
 	for _, r := range runs {
 		mean += of(r) / float64(len(runs))
@@ -136,5 +167,5 @@ func spread(runs []sim.Result, of func(sim.Result) float64) string {
 	for _, r := range runs {
 		variance += (of(r) - mean) * (of(r) - mean) / float64(max(1, len(runs)-1))
 	}
-	return fmt.Sprintf("%.0f ± %.0f", mean, math.Sqrt(variance))
+	return fmt.Sprintf("%.*f ± %.*f", digits, mean, digits, math.Sqrt(variance))
 }

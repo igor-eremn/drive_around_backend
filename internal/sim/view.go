@@ -21,6 +21,9 @@ const (
 	FlagJammed // part of a big jam
 	FlagCrashed
 	FlagSiren
+
+	// A parked car doesn't brake, so this says it is in a garage.
+	FlagGarage = FlagParked | FlagBraking
 )
 
 type CarView struct {
@@ -70,6 +73,9 @@ func (s *Sim) Frame() Frame {
 }
 
 func (c *car) flags() Flags {
+	if c.state == Parked && c.garage {
+		return FlagGarage
+	}
 	if c.state == Parked {
 		return FlagParked
 	}
@@ -110,6 +116,7 @@ type Stats struct {
 	Closures []ClosureView `json:"closures"`
 	BigJams  int           `json:"bigJams"` // jams of ten cars or more
 	Crashes  []CrashView   `json:"crashes"`
+	Rush     *RushView     `json:"rush"` // null outside the rush hour
 }
 
 func (s *Sim) Stats() Stats {
@@ -145,6 +152,7 @@ func (s *Sim) Stats() Stats {
 	st.Jam = s.worstJam()
 	st.BigJams = len(s.bigJams().held)
 	st.Crashes = s.crashViews()
+	st.Rush = s.rushView()
 	st.Closures = make([]ClosureView, len(s.closures))
 	for i, c := range s.closures {
 		v := ClosureView{ID: c.id, Links: c.links, State: c.state, Ends: -1, Street: s.city.Roads[s.city.Links[c.id].Road].Name, Blocks: c.blocks, Of: c.of,
@@ -178,7 +186,7 @@ type Detail struct {
 	Target   string    `json:"target"`
 	Speed    float64   `json:"speed"`    // km/h
 	Distance float64   `json:"distance"` // metres left
-	Seconds  float64   `json:"seconds"`  // until arrival, or until it leaves its spot
+	Seconds  float64   `json:"seconds"`  // until arrival, or until it leaves its spot; -1 if that is the next rush
 	Waited   float64   `json:"waited"`   // seconds standing still on this trip
 	Route    []float64 `json:"route"`    // flat x, y, z points
 	Flow     []int     `json:"flow"`     // by point of the route: percent of the free speed there
@@ -203,6 +211,9 @@ func (s *Sim) Detail(id int) (Detail, bool) {
 	}
 	if d.Parked {
 		d.Seconds = math.Ceil(c.dwell)
+		if c.arrived {
+			d.Seconds = -1
+		}
 		return d, true
 	}
 

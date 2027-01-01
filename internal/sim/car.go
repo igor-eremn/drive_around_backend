@@ -81,6 +81,9 @@ type car struct {
 	leaving   int   // junction path its tail may still be on, or none
 	spot      int   // parking place it is in or heading for
 
+	garage  bool // that place is in a garage, which has room for everyone
+	arrived bool // in this rush hour
+
 	line int // bus line, or none
 	stop int // position on the line
 

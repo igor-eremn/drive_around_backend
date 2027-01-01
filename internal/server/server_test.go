@@ -94,6 +94,11 @@ func TestFutures(t *testing.T) {
 		t.Fatal("the copy is dry")
 	}
 	do(`{"type":"rain","value":0}`)
+	do(`{"type":"rush","value":1}`)
+	if srv.other == nil || !srv.sim.Rush() || !srv.other.Rush() {
+		t.Fatal("the rush hour must start in both futures")
+	}
+	do(`{"type":"rush","value":0}`)
 	if srv.other == nil || srv.sim.Rain() || srv.other.Rain() {
 		t.Fatal("the two futures must share the weather, and it must not end the comparison")
 	}
