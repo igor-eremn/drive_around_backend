@@ -52,8 +52,10 @@ func (s *Sim) acceleration(c *car) float64 {
 	wanted = max(wanted, 1)
 
 	acc := s.accel(c) * (1 - fourth(c.v/wanted))
-	if gap, speed, _ := s.ahead(c); gap < noLimit {
-		acc = min(acc, s.follow(c, wanted, gap, speed, standGap))
+	for _, look := range []func(*car) (float64, float64, *car){s.aheadOnPath, s.aheadBeside} {
+		if gap, speed, _ := look(c); gap < noLimit {
+			acc = min(acc, s.follow(c, wanted, gap, speed, standGap))
+		}
 	}
 	if c.lets != nil {
 		// Never brake hard for it: it isn't in this lane yet.
@@ -80,9 +82,52 @@ func (s *Sim) acceleration(c *car) float64 {
 	return max(-s.inWet(hardest, wetGrip), min(acc, s.accel(c)))
 }
 
-// ahead returns the gap to the next car on this car's path, its speed, and
+const abreast = 2.3 // metres between the middles of two cars that pass each other safely
+
+// findAstride lists the cars that are between two lanes.
+func (s *Sim) findAstride() {
+	for i := range s.astride {
+		s.astride[i] = s.astride[i][:0]
+	}
+	for _, c := range s.cars {
+		if c.from != none {
+			s.astride[c.from] = append(s.astride[c.from], c)
+		}
+	}
+}
+
+// ahead returns the gap to the next car in this car's way, its speed, and
 // the car itself if there is one.
 func (s *Sim) ahead(c *car) (float64, float64, *car) {
+	gap, speed, next := s.aheadOnPath(c)
+	if g, v, other := s.aheadBeside(c); g < gap {
+		return g, v, other
+	}
+	return gap, speed, next
+}
+
+// aheadBeside looks for cars that are between lanes, or that this car passes
+// while it is between lanes itself.
+func (s *Sim) aheadBeside(c *car) (float64, float64, *car) {
+	gap, speed := noLimit, 0.0
+	var next *car
+	mind := func(cars []*car) {
+		for _, other := range cars {
+			if g := other.tail() - c.s; other.s > c.s && g < gap && !c.passes(other) {
+				gap, speed, next = g, other.v, other
+			}
+		}
+	}
+	mind(s.astride[c.lane])
+	if c.from != none {
+		mind(s.onLane[c.from])
+		mind(s.astride[c.from])
+	}
+	return gap, speed, next
+}
+
+// aheadOnPath looks along the car's own lane and way.
+func (s *Sim) aheadOnPath(c *car) (float64, float64, *car) {
 	list := s.onLane[c.lane]
 	for i, other := range list {
 		if other == c {
@@ -528,6 +573,11 @@ func abs(x int) int {
 // gapIn checks whether the car fits into another lane, and returns how it
 // could accelerate there. care scales the space it wants.
 func (s *Sim) gapIn(c *car, lane int, care float64) (float64, bool) {
+	for _, other := range s.astride[lane] {
+		if other != c && other.tail() < c.s+standGap*care+s.brakingRoom(c.v, other.v) && other.s > c.tail()-standGap*care-s.brakingRoom(other.v, c.v) {
+			return 0, false
+		}
+	}
 	acc := s.accel(c)
 	for _, other := range s.onLane[lane] {
 		if other.s >= c.s {
@@ -581,6 +631,10 @@ func (s *Sim) changeLane(c *car, to, direction int) {
 	list[at] = c
 	s.onLane[to] = list
 
+	if !c.siren { // it drives between the lanes
+		c.from = c.lane
+		s.astride[c.from] = append(s.astride[c.from], c)
+	}
 	c.lane = to
 	c.side = -float64(direction) * city.LaneWidth
 	c.laneCooldown = 5

@@ -43,6 +43,6 @@ func (s *Sim) Clone() *Sim {
 		}
 		return out
 	}
-	c.onLane, c.claims = lists(s.onLane), lists(s.claims)
+	c.onLane, c.astride, c.claims = lists(s.onLane), lists(s.astride), lists(s.claims)
 	return c
 }

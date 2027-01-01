@@ -19,15 +19,15 @@ import (
 // results, and nothing may be tuned on them.
 var (
 	trainingSeeds = []uint64{1, 2, 3, 4, 5, 6}
-	testSeeds     = []uint64{401, 402, 403, 404, 405, 406, 407, 408, 409, 410} // 101 to 110, 201 to 210 and 301 to 310 tested earlier networks and traffic
+	testSeeds     = []uint64{501, 502, 503, 504, 505, 506, 507, 508, 509, 510} // 101 to 110, 201 to 210, 301 to 310 and 401 to 410 tested earlier networks and traffic
 
 	// Every controller gets its best setting for each amount of traffic, as
-	// found with -tune on 30 December 2026.
+	// found with -tune on 31 December 2026.
 	loads = []load{
 		{cars: 300, timer: sim.Timer{Green: 10}, pressure: sim.MaxPressure{Margin: 0}},
 		{cars: 1000, timer: sim.Timer{Green: 15}, pressure: sim.MaxPressure{Margin: 0}},
-		{cars: 1500, timer: sim.Timer{Green: 15}, pressure: sim.MaxPressure{Margin: 0}},
-		{cars: 2000, timer: sim.Timer{Green: 15}, pressure: sim.MaxPressure{Margin: 1}},
+		{cars: 1500, timer: sim.Timer{Green: 10}, pressure: sim.MaxPressure{Margin: 0}},
+		{cars: 2000, timer: sim.Timer{Green: 15}, pressure: sim.MaxPressure{Margin: 0}},
 	}
 )
 

@@ -40,6 +40,7 @@ type Sim struct {
 
 	cars    []*car
 	onLane  [][]*car // by lane, front car first
+	astride [][]*car // by lane: cars that have changed to the lane beside it, but still reach into it
 	claims  [][]*car // by connector: cars cleared to use it or still on it
 	signals []signal // by node
 	taken   []bool   // by spot
@@ -96,6 +97,7 @@ func (s *Sim) reset(carCount int) {
 	s.steps, s.trips, s.waits, s.tally = 0, 0, nil, tally{}
 	s.rush = noRush
 	s.onLane = make([][]*car, len(s.city.Lanes))
+	s.astride = make([][]*car, len(s.city.Lanes))
 	s.claims = make([][]*car, len(s.city.Lanes))
 	s.taken = make([]bool, len(s.city.Spots))
 	s.closed, s.closures = make([]bool, len(s.city.Links)), nil
@@ -116,7 +118,7 @@ func (s *Sim) reset(carCount int) {
 	order := rand.New(&source{s.seed}).Perm(len(s.parking))
 	buses := 0
 	for i := range s.cars {
-		c := &car{id: i, kind: kindFor(i), connector: none, leaving: none, line: none, merging: none, random: tripSource(s.seed, i, 0)}
+		c := &car{id: i, kind: kindFor(i), connector: none, leaving: none, line: none, merging: none, from: none, random: tripSource(s.seed, i, 0)}
 		if c.kind == Bus {
 			c.line = buses % len(s.lines)
 			c.stop = buses / len(s.lines) * 3 // spread buses out along their line
@@ -188,6 +190,7 @@ func (s *Sim) step() {
 	}
 	s.clearTheWay()
 
+	s.findAstride()
 	for _, c := range s.cars {
 		if c.state == Parked {
 			s.waitAtSpot(c)
@@ -226,6 +229,11 @@ func (s *Sim) waitAtSpot(c *car) {
 	c.dwell = 0
 
 	// Pull out only into a gap.
+	for _, other := range s.astride[c.lane] {
+		if other.tail() < c.s+3 && other.s > c.tail()-3-other.v*3 {
+			return
+		}
+	}
 	at := 0
 	for i, other := range s.onLane[c.lane] {
 		if other.tail() > c.s {
@@ -318,7 +326,7 @@ func (s *Sim) farther(link, a, b int) int {
 
 func (s *Sim) finishTrip(c *car) {
 	c.state, c.v, c.acc, c.side, c.sideSpeed = Parked, 0, 0, parkSide, 0
-	c.braking, c.signalling = false, 0
+	c.braking, c.signalling, c.from = false, 0, none
 	c.finished++
 	c.random = tripSource(s.seed, c.id, c.finished)
 	c.dwell = dwellTime(c)
@@ -447,7 +455,7 @@ func (s *Sim) move(c *car) {
 
 func (s *Sim) enter(c *car, lane int, at float64) {
 	s.leaveLane(c)
-	c.lane, c.s = lane, at
+	c.lane, c.s, c.from = lane, at, none
 	s.onLane[lane] = append(s.onLane[lane], c)
 	if s.parted {
 		s.overtake(c)
@@ -480,6 +488,9 @@ func (s *Sim) drift(c *car) {
 	before := c.side
 	c.side += max(-limit, min(limit, target-c.side))
 	c.sideSpeed = (c.side - before) / Step
+	if math.Abs(c.side) < city.LaneWidth-abreast {
+		c.from = none
+	}
 	if c.side == target && c.laneCooldown < 2 {
 		c.signalling = 0
 	}

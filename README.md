@@ -24,7 +24,7 @@ Add `-rain` for wet roads, `-rush` to measure the rush hour, or `-tune` to compa
 
 ## Learning traffic lights
 
-> **Status, 30 December 2026: in the fourth final test it waits less than both opponents, from 300 to
+> **Status, 31 December 2026: in the fifth final test it waits less than both opponents, from 300 to
 > 2,000 cars.** In the app: the *Smart lights* button, and *Compare*. Videos: [the first run](https://github.com/igor-eremn/drive_around/blob/main/docs/first-training.mp4),
 > [what went wrong with longer runs](https://github.com/igor-eremn/drive_around/blob/main/docs/training-progress.mp4), [the road sensor test](https://github.com/igor-eremn/drive_around/blob/main/docs/road-sensors.mp4).
 > There is a [three-minute video](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.mp4)
@@ -145,16 +145,16 @@ Average wait per trip, on 10 random seeds that are never used for training:
 
 | Cars | Tuned timer | Max-pressure | Learned |
 |---|---|---|---|
-| 300 | 38 s | 15 s | **14 s** |
-| 1,000 | 122 s | 95 s | **80 s** |
-| 1,500 | 183 s | 145 s | **134 s** |
-| 2,000 | 234 s | 193 s | **182 s** |
+| 300 | 39 s | 15 s | **15 s** |
+| 1,000 | 127 s | 99 s | **86 s** |
+| 1,500 | 188 s | 153 s | **140 s** |
+| 2,000 | 237 s | 200 s | **185 s** |
 
 It beats the timer everywhere, and max-pressure clearly from 1,000 cars on. With 2,000 cars
-the worst wait is slightly higher than with the timer, 1,236 s against 1,183. Telling each light what its neighbours are about to send
+the worst wait is slightly higher than with the timer, 1,246 s against 1,167. Telling each light what its neighbours are about to send
 was tried in six trainings and did not help.
 
-In rain, which it never practised on, it stays ahead: 190 s against 242 s for the timer with 2,000 cars, and 22% more trips. In a rush hour, also new to it, everyone is at work after 19 minutes instead of 24.
+In rain, which it never practised on, it stays ahead: 197 s against 243 s for the timer with 2,000 cars, and 19% more trips. In a rush hour, also new to it, everyone is at work after 20 minutes instead of 25.
 The [full plan](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.md) has the training
 setup, the checks and the limits.
 
@@ -194,7 +194,7 @@ go vet ./... && go test ./...
 ```
 
 They check that every lane leads somewhere and every street can be reached, that A\* finds the
-fastest route, that Dijkstra agrees with it and BFS uses the fewest links, that no two cars overlap or cross paths in a junction during 20 simulated minutes,
+fastest route, that Dijkstra agrees with it and BFS uses the fewest links, that no two cars overlap, not even while they change lanes, or cross paths in a junction,
 that every kind of vehicle finishes trips, that a copied city goes on
 identically, that scheduled closures empty the street, keep it empty and never cut the city apart, that jams lead to a real cause, that hardly any driver circles around a block, that help reaches crashes, that sirens get past others without touching them, that cars keep their distance when it suddenly rains in full traffic, that everyone gets to work and home in the rush hour, that no light controller can break the safety rules, that
 stopped cars never block a junction, that nobody waits forever for a gap, that sidewalks stay clear, that malformed network input is rejected, and that
