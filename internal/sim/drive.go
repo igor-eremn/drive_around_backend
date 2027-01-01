@@ -18,23 +18,15 @@ const (
 	noLimit     = 1e9
 )
 
-// follow is the acceleration that keeps a safe gap to something ahead.
-func follow(c *car, wanted, gap, aheadSpeed, stand float64) float64 {
-	a := kinds[c.kind].accel
-	keep := stand + max(0, c.v*headway+c.v*(c.v-aheadSpeed)/(2*math.Sqrt(a*comfortable)))
-	pull := keep / max(gap, 0.1)
-	return a * (1 - fourth(c.v/wanted) - pull*pull)
-}
-
 // fourth is x to the power of 4. math.Pow took a quarter of the simulation time.
 func fourth(x float64) float64 { return x * x * x * x }
 
 func (s *Sim) acceleration(c *car) float64 {
 	if c.crashed {
-		return -hardest
+		return -s.inWet(hardest, wetGrip)
 	}
 	lane := &s.city.Lanes[c.lane]
-	wanted := lane.Speed * c.pace
+	wanted := lane.Speed * s.pace(c)
 	if c.siren {
 		wanted *= sirenPace
 		if c.gap != 0 {
@@ -48,44 +40,44 @@ func (s *Sim) acceleration(c *car) float64 {
 
 	// Slow down in time for a turn or a slower street.
 	limitAhead := func(limit, distance float64) {
-		wanted = min(wanted, math.Sqrt(limit*limit+2*1.7*max(0, distance)))
+		wanted = min(wanted, math.Sqrt(limit*limit+2*s.inWet(1.7, wetBraking)*max(0, distance)))
 	}
 	if lane.Link >= 0 {
 		if next := s.nextConnector(c); next != none {
-			limitAhead(s.city.Lanes[next].Speed*c.pace, left)
+			limitAhead(s.city.Lanes[next].Speed*s.pace(c), left)
 		}
 	} else {
-		limitAhead(s.city.Lanes[lane.To].Speed*c.pace, left)
+		limitAhead(s.city.Lanes[lane.To].Speed*s.pace(c), left)
 	}
 	wanted = max(wanted, 1)
 
-	acc := kinds[c.kind].accel * (1 - fourth(c.v/wanted))
+	acc := s.accel(c) * (1 - fourth(c.v/wanted))
 	if gap, speed, _ := s.ahead(c); gap < noLimit {
-		acc = min(acc, follow(c, wanted, gap, speed, standGap))
+		acc = min(acc, s.follow(c, wanted, gap, speed, standGap))
 	}
 	if c.lets != nil {
 		// Never brake hard for it: it isn't in this lane yet.
 		if gap := c.lets.tail() - c.s; gap > 0 {
-			acc = min(acc, max(-comfortable, follow(c, wanted, gap, c.lets.v, standGap)))
+			acc = min(acc, max(-s.inWet(comfortable, wetBraking), s.follow(c, wanted, gap, c.lets.v, standGap)))
 		}
 	}
 	if lane.Link >= 0 {
 		if gap, ok := s.toSpot(c); ok {
-			limit := math.Sqrt(2 * 1.3 * max(gap, 0.05))
+			limit := math.Sqrt(2 * s.inWet(1.3, wetBraking) * max(gap, 0.05))
 			if c.v > limit {
-				acc = min(acc, -comfortable)
+				acc = min(acc, -s.inWet(comfortable, wetBraking))
 			}
-			acc = min(acc, follow(c, wanted, gap+0.6, 0, 0.3))
+			acc = min(acc, s.follow(c, wanted, gap+0.6, 0, 0.3))
 			if gap > 0.4 && c.v < 0.8 && c.side > 2 {
 				acc = max(acc, 0.4) // roll the last metre
 			}
 		} else if gap, ok := s.toWreck(c); ok {
-			acc = min(acc, follow(c, wanted, max(gap, 0.1), 0, 1))
+			acc = min(acc, s.follow(c, wanted, max(gap, 0.1), 0, 1))
 		} else if c.connector == none {
-			acc = min(acc, follow(c, wanted, left-stopLine, 0, 0.6))
+			acc = min(acc, s.follow(c, wanted, left-stopLine, 0, 0.6))
 		}
 	}
-	return max(-hardest, min(acc, kinds[c.kind].accel))
+	return max(-s.inWet(hardest, wetGrip), min(acc, s.accel(c)))
 }
 
 // ahead returns the gap to the next car on this car's path, its speed, and
@@ -94,10 +86,8 @@ func (s *Sim) ahead(c *car) (float64, float64, *car) {
 	list := s.onLane[c.lane]
 	for i, other := range list {
 		if other == c {
-			for _, front := range slices.Backward(list[:i]) {
-				if !c.passes(front) {
-					return front.tail() - c.s, front.v, front
-				}
+			if front := c.nearest(list[:i]); front != nil {
+				return front.tail() - c.s, front.v, front
 			}
 			break
 		}
@@ -137,13 +127,23 @@ func (s *Sim) ahead(c *car) (float64, float64, *car) {
 }
 
 // lastOn is the last car on a lane that a car would have to stop for, or nil.
-func (s *Sim) lastOn(c *car, lane int) *car {
-	for _, last := range slices.Backward(s.onLane[lane]) {
-		if !c.passes(last) {
-			return last
+func (s *Sim) lastOn(c *car, lane int) *car { return c.nearest(s.onLane[lane]) }
+
+// nearest is the one of these cars ahead whose tail a car reaches first, or nil.
+func (c *car) nearest(ahead []*car) *car {
+	var near *car
+	for _, front := range slices.Backward(ahead) {
+		if c.passes(front) {
+			continue
+		}
+		if near == nil || front.tail() < near.tail() {
+			near = front
+		}
+		if !front.siren { // a siren may be beside a longer car
+			break
 		}
 	}
-	return nil
+	return near
 }
 
 // ─── Junctions ───────────────────────────────────────────────────────────────
@@ -167,8 +167,6 @@ func (s *Sim) nextConnector(c *car) int {
 
 func (s *Sim) incoming(node int) []int { return s.city.ConnectorsAt(node) }
 
-func stopping(v, brake float64) float64 { return v * v / (2 * brake) }
-
 // claimJunction clears a car to enter the junction ahead. A car holds a claim
 // only when its whole path is free, including room to leave, so cars never
 // stop inside a junction and block it.
@@ -187,7 +185,7 @@ func (s *Sim) claimJunction(c *car) {
 	if c.connector != none {
 		// Hand the claim back if the light changed and there is time to stop.
 		next := &s.city.Lanes[c.connector]
-		if s.city.Nodes[next.Node].Signal && !s.mayPass(c, next, left) && left > stopping(c.v, 4)+stopLine {
+		if s.city.Nodes[next.Node].Signal && !s.mayPass(c, next, left) && left > s.stopping(c.v, 4)+stopLine {
 			s.release(c, c.connector)
 			c.connector = none
 		}
@@ -197,7 +195,7 @@ func (s *Sim) claimJunction(c *car) {
 		c.holds(ReasonCrash, nil)
 		return
 	}
-	if _, parking := s.toSpot(c); parking || left > stopping(c.v, comfortable)+c.v*0.8+6 {
+	if _, parking := s.toSpot(c); parking || left > s.stopping(c.v, comfortable)+c.v*0.8+6 {
 		return
 	}
 	// Claims are granted in lane order.
@@ -348,7 +346,7 @@ func (s *Sim) mayPass(c *car, path *city.Lane, left float64) bool {
 		return true
 	case Yellow:
 		// Too late to stop, or a left turn that waited for its gap.
-		return left < stopping(c.v, 3)+stopLine || (path.Turn == city.Left && left < 4)
+		return left < s.stopping(c.v, 3)+stopLine || (path.Turn == city.Left && left < 4)
 	default:
 		return false
 	}
@@ -444,10 +442,10 @@ func (s *Sim) considerLaneChange(c *car) {
 			return
 		}
 		gap, speed, _ := s.ahead(c)
-		if gap > 45 || speed > lane.Speed*c.pace*0.9 {
+		if gap > 45 || speed > lane.Speed*s.pace(c)*0.9 {
 			return
 		}
-		here := follow(c, lane.Speed*c.pace, gap, speed, standGap)
+		here := s.follow(c, lane.Speed*s.pace(c), gap, speed, standGap)
 		for _, to := range []int{lane.Index - 1, lane.Index + 1} {
 			if to < 0 || to >= len(link.Lanes) || s.lanesToMove(c, link, to) != 0 {
 				continue
@@ -530,20 +528,45 @@ func abs(x int) int {
 // gapIn checks whether the car fits into another lane, and returns how it
 // could accelerate there. care scales the space it wants.
 func (s *Sim) gapIn(c *car, lane int, care float64) (float64, bool) {
-	acc := kinds[c.kind].accel
+	acc := s.accel(c)
 	for _, other := range s.onLane[lane] {
 		if other.s >= c.s {
 			gap := other.tail() - c.s
-			if gap < standGap*care+max(0, c.v-other.v)*1.5 {
+			if gap < standGap*care+s.brakingRoom(c.v, other.v) {
 				return 0, false
 			}
-			acc = follow(c, s.city.Lanes[lane].Speed*c.pace, gap, other.v, standGap)
+			acc = s.follow(c, s.city.Lanes[lane].Speed*s.pace(c), gap, other.v, standGap)
 			continue
 		}
 		gap := c.tail() - other.s
-		return acc, gap > standGap*care+other.v*0.5*care+max(0, other.v-c.v)*1.5
+		return acc, gap > standGap*care+other.v*0.5*care+s.brakingRoom(other.v, c.v)
+	}
+	// Nobody behind on this street yet: look at those about to enter it.
+	for _, id := range s.incoming(s.city.Links[s.city.Lanes[lane].Link].From) {
+		path := &s.city.Lanes[id]
+		if path.To != lane {
+			continue
+		}
+		for _, other := range s.claims[id] {
+			gap := c.tail() + path.Path.Len() - other.s
+			switch other.lane {
+			case lane:
+				continue // its tail is still on the junction
+			case path.From:
+				gap += s.city.Lanes[path.From].Path.Len()
+			}
+			if gap < standGap*care+other.v*0.5*care+s.brakingRoom(other.v, c.v) {
+				return 0, false
+			}
+		}
 	}
 	return acc, true
+}
+
+// brakingRoom is the space a faster car needs behind a slower one, which may
+// brake as well.
+func (s *Sim) brakingRoom(v, ahead float64) float64 {
+	return max(0, (v-ahead)*1.5, (v*v-ahead*ahead)/(2*0.8*s.inWet(hardest, wetGrip)))
 }
 
 func (s *Sim) changeLane(c *car, to, direction int) {

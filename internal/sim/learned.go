@@ -132,7 +132,7 @@ func (s *Sim) cost(node int) float64 {
 	for phase := range phases {
 		s.approaches(node, phase, func(lane int) {
 			s.nearJunction(lane, func(c *car) {
-				slowed += (1 + c.held/impatient) * max(0, 1-c.v/(s.city.Lanes[lane].Speed*c.pace))
+				slowed += (1 + c.held/impatient) * max(0, 1-c.v/(s.city.Lanes[lane].Speed*s.pace(c)))
 				longest = max(longest, c.held)
 			})
 		})

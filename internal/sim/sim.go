@@ -61,7 +61,9 @@ type Sim struct {
 	control Controller
 	tally   tally
 
-	parted bool // cars may still be aside for a siren
+	rain   bool
+	wet    float64 // 0 is a dry road, 1 a wet one
+	parted bool    // cars may still be aside for a siren
 	paused bool
 	steps  int
 	trips  int
@@ -169,6 +171,7 @@ func (s *Sim) Advance(steps int) {
 
 func (s *Sim) step() {
 	s.steps++
+	s.soak()
 	s.stepSignals()
 	if s.steps%10 == 0 {
 		s.measureTraffic()

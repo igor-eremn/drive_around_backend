@@ -85,9 +85,17 @@ func TestFutures(t *testing.T) {
 	if srv.other != nil {
 		t.Fatal("split over a street that doesn't exist")
 	}
+	do(`{"type":"rain","value":1}`)
 	do(`{"type":"splitClose","value":40}`)
 	if srv.other == nil || srv.change.Kind != "close" {
 		t.Fatal("closing a street didn't split the future")
+	}
+	if !srv.other.Rain() {
+		t.Fatal("the copy is dry")
+	}
+	do(`{"type":"rain","value":0}`)
+	if srv.other == nil || srv.sim.Rain() || srv.other.Rain() {
+		t.Fatal("the two futures must share the weather, and it must not end the comparison")
 	}
 	if srv.sim.Crashes() != 0 || srv.other.Crashes() != 0 {
 		t.Fatal("random crashes would decide the comparison")

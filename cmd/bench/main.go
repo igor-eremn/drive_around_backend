@@ -63,6 +63,7 @@ func main() {
 	settle := flag.Int("settle", 5, "minutes before measuring")
 	minutes := flag.Int("minutes", 20, "minutes to measure")
 	lights := flag.String("lights", "", "also test the network in this file, made by cmd/train")
+	rain := flag.Bool("rain", false, "rain the whole time")
 	workers := flag.Int("workers", max(1, runtime.NumCPU()-2), "runs at the same time")
 	flag.Parse()
 
@@ -92,6 +93,7 @@ func main() {
 					defer func() { <-limit }()
 					s := sim.New(world, l.cars, seed)
 					s.SetController(c.control)
+					s.SetRain(*rain)
 					results[i][j][k] = s.Measure(*settle, *minutes)
 				})
 			}

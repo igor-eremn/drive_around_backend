@@ -20,7 +20,7 @@ To compare ways to control the traffic lights, without a browser (about a minute
 go run ./cmd/bench
 ```
 
-Add `-tune` to compare settings on the training seeds instead.
+Add `-rain` for wet roads, or `-tune` to compare settings on the training seeds instead.
 
 ## Learning traffic lights
 
@@ -153,6 +153,8 @@ Average wait per trip, on 10 random seeds that are never used for training:
 It beats the timer everywhere, and max-pressure clearly from 1,000 cars on. With 2,000 cars
 the worst wait is slightly higher than with the timer, 1,236 s against 1,183. Telling each light what its neighbours are about to send
 was tried in six trainings and did not help.
+
+In rain, which it never practised on, it stays ahead: 190 s against 242 s for the timer with 2,000 cars, and 22% more trips.
 The [full plan](https://github.com/igor-eremn/drive_around/blob/main/docs/learning-lights.md) has the training
 setup, the checks and the limits.
 
@@ -179,7 +181,7 @@ flowchart LR
 | `internal/city` | Builds the static world: roads, lanes, junctions, parking, bus stops, buildings |
 | `internal/route` | A\* over the road network |
 | `internal/learn` | The neural network and its learning step. Knows nothing about traffic |
-| `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `aside.go` lets drivers make room for sirens, `signal.go` holds the light controllers, `learned.go` connects them to the network, `junction.go` explains what a light decides, `measure.go` sums up a run, `closure.go` closes and reopens streets, `crash.go` causes crashes and sends help, `future.go` copies the city |
+| `internal/sim` | Moves the cars: following, lane changes, junctions, signals, trips, bus lines. `jam.go` finds where a queue starts, `aside.go` lets drivers make room for sirens, `signal.go` holds the light controllers, `learned.go` connects them to the network, `junction.go` explains what a light decides, `measure.go` sums up a run, `closure.go` closes and reopens streets, `weather.go` makes the roads wet, `crash.go` causes crashes and sends help, `future.go` copies the city |
 | `internal/server` | Clock, message encoding, WebSocket |
 
 To change the city, edit the tables at the top of [internal/city/plan.go](internal/city/plan.go):
@@ -194,7 +196,7 @@ go vet ./... && go test ./...
 They check that every lane leads somewhere and every street can be reached, that A\* finds the
 fastest route, that no two cars overlap or cross paths in a junction during 20 simulated minutes,
 that every kind of vehicle finishes trips, that a copied city goes on
-identically, that scheduled closures empty the street, keep it empty and never cut the city apart, that jams lead to a real cause, that hardly any driver circles around a block, that help reaches crashes, that sirens get past others without touching them, that no light controller can break the safety rules, that
+identically, that scheduled closures empty the street, keep it empty and never cut the city apart, that jams lead to a real cause, that hardly any driver circles around a block, that help reaches crashes, that sirens get past others without touching them, that cars keep their distance when it suddenly rains in full traffic, that no light controller can break the safety rules, that
 stopped cars never block a junction, that nobody waits forever for a gap, that sidewalks stay clear, that malformed network input is rejected, and that
 the learning step is right: it matches a numerical check of every weight, and solves a small made-up problem
 with a known answer.

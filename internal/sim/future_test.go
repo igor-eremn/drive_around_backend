@@ -17,6 +17,8 @@ func TestCloneGoesOnIdentically(t *testing.T) {
 	t.Parallel()
 	a := New(city.Build(), 800, 1)
 	run(a, 4)
+	a.SetRain(true)
+	run(a, 0.2) // half wet
 	b := a.Clone()
 	run(a, 4)
 	run(b, 4)
